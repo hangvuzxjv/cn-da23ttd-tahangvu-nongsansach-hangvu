@@ -63,7 +63,7 @@
                                 <button class="btn btn-sm btn-success" type="submit">Lưu</button>
                             </form>
                         </details>
-                        <form class="mt-2" method="post" action="<?= e(url('/admin/regions/' . $region['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa vùng miền này? Nếu còn sản phẩm hoặc mục con, hệ thống sẽ từ chối và thông báo lý do.')">
+                        <form class="mt-2" method="post" action="<?= e(url('/admin/regions/' . $region['id'] . '/delete')) ?>" data-confirm="Xóa vùng miền này? Nếu còn sản phẩm hoặc mục con, hệ thống sẽ từ chối và thông báo lý do.">
                             <?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button>
                         </form>
                     </td>

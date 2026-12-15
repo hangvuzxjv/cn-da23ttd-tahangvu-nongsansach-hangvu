@@ -51,7 +51,7 @@
         <div class="col-md-2"><input class="form-control form-control-sm" type="number" name="global_free_shipping_minimum" min="1" value="<?= e($freeMinimum) ?>"></div>
         <div class="col-md-1"><div class="form-check"><input class="form-check-input" type="checkbox" name="is_active" <?= (int)$fee['is_active']?'checked':'' ?> aria-label="Đang áp dụng"></div></div>
         <div class="col-md-2 d-flex gap-1"><button class="btn btn-sm btn-primary">Lưu</button></form>
-            <form method="post" action="<?= e(url('/admin/shipping/' . $fee['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa cấu hình phí ship này?')"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa</button></form>
+            <form method="post" action="<?= e(url('/admin/shipping/' . $fee['id'] . '/delete')) ?>" data-confirm="Xóa cấu hình phí ship này?"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa</button></form>
         </div>
     </td>
 </tr><?php endforeach; ?>

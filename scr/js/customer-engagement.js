@@ -35,8 +35,9 @@
         return result;
     }
 
-    document.querySelectorAll('form[data-wishlist-toggle]').forEach((form) => {
-        form.addEventListener('submit', async (event) => {
+    document.addEventListener('submit', async (event) => {
+            const form = event.target instanceof Element ? event.target.closest('form[data-wishlist-toggle]') : null;
+            if (!(form instanceof HTMLFormElement)) return;
             event.preventDefault();
             const button = form.querySelector('button[type="submit"]');
             const feedback = form.querySelector('[data-wishlist-feedback]');
@@ -46,6 +47,7 @@
                 const result = await sendForm(form);
                 if (!result) return;
                 const { wishlisted } = result.data;
+                window.AppToast.show(result.message, wishlisted ? 'success' : 'info');
                 let removedLastWishlistItem = false;
                 if (button) {
                     button.classList.toggle('is-saved', wishlisted);
@@ -71,19 +73,18 @@
                     feedback.textContent = '';
                 }
             } catch (error) {
+                window.AppToast.show(error instanceof Error ? error.message : 'Không thể cập nhật danh sách yêu thích.', 'error');
                 if (feedback) {
-                    feedback.hidden = false;
-                    feedback.textContent = error.message;
+                    feedback.hidden = true;
+                    feedback.textContent = '';
                 } else if (message) {
-                    message.className = 'alert alert-danger';
-                    message.textContent = error.message;
+                    message.textContent = '';
                 } else if (button) {
                     button.title = error.message;
                 }
             } finally {
                 if (button && button.isConnected) button.disabled = false;
             }
-        });
     });
 
     document.querySelectorAll('form[data-review-submit]').forEach((form) => {
@@ -96,14 +97,16 @@
                 const result = await sendForm(form);
                 if (!result) return;
                 if (message) {
-                    message.className = 'alert alert-success py-2';
-                    message.textContent = result.message;
+                    message.hidden = true;
+                    message.textContent = '';
                 }
+                window.AppToast.show(result.message, 'success', { persistOnReload: true });
                 window.setTimeout(() => window.location.reload(), 900);
             } catch (error) {
+                window.AppToast.show(error instanceof Error ? error.message : 'Không thể gửi đánh giá.', 'error');
                 if (message) {
-                    message.className = 'alert alert-danger py-2';
-                    message.textContent = error.message;
+                    message.hidden = true;
+                    message.textContent = '';
                 }
             } finally {
                 if (button) button.disabled = false;

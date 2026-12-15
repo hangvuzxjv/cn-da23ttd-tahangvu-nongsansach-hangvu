@@ -4,7 +4,6 @@
     const count = document.getElementById('notificationCount');
     const markAllButtons = document.querySelectorAll('[data-mark-all-notifications], #markAllNotificationsRead');
     const message = document.querySelector('[data-notification-message]');
-    const pageMessage = document.querySelector('[data-notification-page-message]');
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
     const baseUrl = document.querySelector('meta[name="app-base-url"]')?.content || '/';
     const itemLimit = Number(list?.dataset.notificationLimit) || 8;
@@ -59,7 +58,7 @@
                         if (!response.ok || !result.success) throw new Error(result.message || 'Chưa thể cập nhật thông báo.');
                         window.location.assign(target);
                     } catch (error) {
-                        if (message) message.textContent = error.message || 'Chưa thể cập nhật thông báo.';
+                        window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể cập nhật thông báo.', 'error');
                     }
                 });
             }
@@ -93,13 +92,14 @@
             const result = await response.json();
             if (!response.ok || !result.success) throw new Error(result.message || 'Chưa thể cập nhật thông báo.');
             if (button.hasAttribute('data-reload-after-read')) {
+                window.AppToast.show(result.message || 'Đã đánh dấu tất cả thông báo là đã đọc.', 'success', { persistOnReload: true });
                 window.location.reload();
                 return;
             }
+            window.AppToast.show(result.message || 'Đã đánh dấu tất cả thông báo là đã đọc.', 'success');
             await refresh();
         } catch (error) {
-            const output = button.hasAttribute('data-reload-after-read') ? pageMessage : message;
-            if (output) output.textContent = error.message || 'Chưa thể cập nhật thông báo.';
+            window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể cập nhật thông báo.', 'error');
             button.disabled = false;
         }
     }));
@@ -107,7 +107,6 @@
     document.getElementById('resend-verification-form')?.addEventListener('submit', async (event) => {
         event.preventDefault();
         const form = event.currentTarget;
-        const output = document.getElementById('verification-resend-message');
         const button = form.querySelector('button[type="submit"]');
         button.disabled = true;
         try {
@@ -118,11 +117,9 @@
                 credentials: 'same-origin',
             });
             const result = await response.json();
-            output.textContent = result.message;
-            output.className = `small ms-2 ${result.success ? 'text-success' : 'text-danger'}`;
-        } catch {
-            output.textContent = 'Chưa thể gửi yêu cầu. Vui lòng thử lại sau.';
-            output.className = 'small ms-2 text-danger';
+            window.AppToast.show(result.message || 'Chưa thể gửi yêu cầu.', result.success ? 'success' : 'error');
+        } catch (error) {
+            window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể gửi yêu cầu. Vui lòng thử lại sau.', 'error');
         } finally {
             button.disabled = false;
         }

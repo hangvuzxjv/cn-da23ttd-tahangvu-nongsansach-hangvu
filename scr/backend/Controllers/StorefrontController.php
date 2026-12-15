@@ -9,6 +9,21 @@ final class StorefrontController extends Controller
         (new PaymentService())->expirePending();
         (new InventoryService())->expireReservations();
         $database = Database::connection();
+        $homeStats = $database->query(
+            "SELECT
+                (SELECT COUNT(*)
+                 FROM products p
+                 JOIN categories c ON c.id = p.category_id AND c.is_active = 1
+                 JOIN regions r ON r.id = p.region_id AND r.is_active = 1
+                 WHERE p.status = 'active' AND p.deleted_at IS NULL) AS products,
+                (SELECT COUNT(*) FROM farms WHERE status = 'active') AS farms,
+                (SELECT COUNT(*) FROM regions WHERE level = 1 AND is_active = 1) AS regions,
+                (SELECT COUNT(*) FROM product_batches) AS batches"
+        )->fetch(PDO::FETCH_ASSOC);
+        if (!is_array($homeStats)) {
+            throw new RuntimeException('Không thể tải thống kê trang chủ.');
+        }
+        $homeStats = array_map(static fn (mixed $count): int => max(0, (int) $count), $homeStats);
         $banners = $database->query(
             "SELECT title, description, image_url, button_label, link_url FROM banners
              WHERE status = 'active' AND (starts_at IS NULL OR starts_at <= NOW())
@@ -17,9 +32,6 @@ final class StorefrontController extends Controller
         )->fetchAll();
         $regions = $this->homepageRegions($database);
         $categories = $this->homepageCategories($database);
-        $featured = $this->fetchProducts('p.is_featured = 1', [], 'p.created_at DESC', 8);
-        $newest = $this->fetchProducts('1 = 1', [], 'p.created_at DESC', 8);
-        $bestselling = $this->fetchProducts('1 = 1', [], 'COALESCE(sales.sold, 0) DESC, p.created_at DESC', 8);
         $userId = $this->currentUserId();
         $voucherWallet = new VoucherWalletService($database);
         $publicVouchers = $voucherWallet->publicVouchers($userId, 3);
@@ -28,13 +40,7 @@ final class StorefrontController extends Controller
             $walletVouchers,
             static fn (array $voucher): bool => $voucher['wallet_status'] === 'available'
         ));
-        $welcomeVoucherAvailable = count(array_filter(
-            $walletVouchers,
-            static fn (array $voucher): bool =>
-                $voucher['code'] === 'CHAOMUNG' && $voucher['wallet_status'] === 'available'
-        )) > 0;
         $engagement = new CustomerEngagementService($database);
-        $recentProducts = $this->recentlyViewedProducts();
         $flashService = new FlashSaleService($database);
         $flashSaleCampaigns = $this->groupFlashSaleOffers(
             $flashService->customerCampaigns($this->currentUserId())
@@ -48,26 +54,147 @@ final class StorefrontController extends Controller
             static fn (array $campaign): bool => $campaign['campaign_status'] === 'scheduled'
         ));
         $homeFlashSale = $activeCampaigns[0] ?? $scheduledCampaigns[0] ?? null;
+        $excludedProductIds = array_values(array_unique(array_filter(
+            array_map(
+                static fn (array $item): int => (int) ($item['product_id'] ?? 0),
+                $homeFlashSale['items'] ?? []
+            ),
+            static fn (int $id): bool => $id > 0
+        )));
+        $popularCondition = $excludedProductIds
+            ? 'p.id NOT IN (' . implode(',', $excludedProductIds) . ')'
+            : '1 = 1';
+        $popular = $this->fetchProducts(
+            $popularCondition,
+            [],
+            'p.is_featured DESC, COALESCE(sales.sold, 0) DESC, p.created_at DESC, p.id DESC',
+            8
+        );
+        $shownProductIds = array_values(array_unique(array_merge(
+            $excludedProductIds,
+            array_map(static fn (array $product): int => (int) $product['id'], $popular)
+        )));
+        $newestCondition = $shownProductIds
+            ? 'p.id NOT IN (' . implode(',', $shownProductIds) . ')'
+            : '1 = 1';
+        $newest = $this->fetchProducts($newestCondition, [], 'p.created_at DESC, p.id DESC', 8);
+        $seasonal = $this->homepageSeasonalProducts(
+            $database,
+            array_values(array_unique(array_merge(
+                $shownProductIds,
+                array_map(static fn (array $product): int => (int) $product['id'], $newest)
+            )))
+        );
+        $latestReviewsQuery = $database->prepare(
+            "SELECT r.user_id, r.rating, r.title, r.content, r.created_at, u.name AS customer_name,
+                    p.name AS product_name, p.slug AS product_slug
+             FROM reviews r
+             JOIN users u ON u.id = r.user_id
+             JOIN products p ON p.id = r.product_id
+             WHERE r.status = 'published'
+               AND TRIM(r.content) <> ''
+               AND p.status = 'active' AND p.deleted_at IS NULL
+             ORDER BY r.rating DESC, CHAR_LENGTH(TRIM(r.content)) DESC, r.created_at DESC, r.id DESC
+             LIMIT :review_limit OFFSET :review_offset"
+        );
+        $latestReviews = [];
+        $reviewers = [];
+        $reviewContents = [];
+        $reviewOffset = 0;
+        do {
+            $latestReviewsQuery->bindValue(':review_limit', 100, PDO::PARAM_INT);
+            $latestReviewsQuery->bindValue(':review_offset', $reviewOffset, PDO::PARAM_INT);
+            $latestReviewsQuery->execute();
+            $reviewCandidates = $latestReviewsQuery->fetchAll(PDO::FETCH_ASSOC);
+            foreach ($reviewCandidates as $review) {
+                $reviewerId = (int) $review['user_id'];
+                if ($reviewerId < 1 || isset($reviewers[$reviewerId])) {
+                    continue;
+                }
+
+                $normalizedContent = preg_replace('/\s+/u', ' ', trim((string) $review['content']));
+                if (!is_string($normalizedContent)) {
+                    $normalizedContent = trim((string) $review['content']);
+                }
+                if (function_exists('mb_strtolower')) {
+                    $normalizedContent = mb_strtolower($normalizedContent, 'UTF-8');
+                } else {
+                    $normalizedContent = strtolower($normalizedContent);
+                }
+                $contentKey = hash('sha256', $normalizedContent);
+                if (isset($reviewContents[$contentKey])) {
+                    continue;
+                }
+
+                $reviewers[$reviewerId] = true;
+                $reviewContents[$contentKey] = true;
+                $latestReviews[] = $review;
+                if (count($latestReviews) === 3) {
+                    break;
+                }
+            }
+            $reviewOffset += count($reviewCandidates);
+        } while (count($latestReviews) < 3 && count($reviewCandidates) === 100);
         $this->view('client/home', [
             'title' => 'Nông sản sạch theo mùa',
             'metaDescription' => 'Khám phá nông sản sạch, truy xuất nguồn gốc từ các vùng miền Việt Nam.',
+            'homeStats' => $homeStats,
             'banners' => $banners,
             'regions' => $regions,
             'categories' => $categories,
-            'featured' => $featured,
+            'popular' => $popular,
             'newest' => $newest,
-            'bestselling' => $bestselling,
+            'seasonal' => $seasonal,
             'flashSaleCampaign' => $homeFlashSale,
             'flashSaleServerTime' => $flashService->serverTime(),
             'flashSaleLoggedIn' => $userId !== null,
             'wishlistIds' => $userId === null ? [] : $engagement->wishlistProductIds($userId),
-            'recentProducts' => $recentProducts,
             'publicVouchers' => $publicVouchers,
             'usableVoucherCount' => $usableVoucherCount,
-            'showWelcomeOffer' => $userId === null || $welcomeVoucherAvailable,
-            'welcomeVoucherAvailable' => $welcomeVoucherAvailable,
+            'latestReviews' => $latestReviews,
             'loadProductSearch' => true,
         ]);
+    }
+
+    private function homepageSeasonalProducts(PDO $database, array $excludeIds): array
+    {
+        $month = (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Ho_Chi_Minh')))->format('n');
+        $conditions = [
+            "p.status = 'active'",
+            'p.deleted_at IS NULL',
+            "FIND_IN_SET(:current_month, p.season_months) > 0",
+        ];
+        $parameters = ['current_month' => $month];
+        if ($excludeIds !== []) {
+            $conditions[] = 'p.id NOT IN (' . implode(',', array_map('intval', $excludeIds)) . ')';
+        }
+        $where = implode(' AND ', $conditions);
+        $statement = $database->prepare(
+            'SELECT p.id, p.name, p.slug, p.price, p.sale_price, p.unit, p.sale_unit, p.pack_size, p.pack_size_unit,
+                    p.min_stock, p.short_description,
+                    COALESCE(stock.quantity, 0) AS actual_stock,
+                    COALESCE(images.image_url, \'/public/images/no-image.svg\') AS image_url,
+                    COALESCE(review_summary.average_rating, 0) AS average_rating,
+                    COALESCE(review_summary.review_count, 0) AS review_count,
+                    r.name AS region_name
+             FROM products p
+             JOIN categories c ON c.id = p.category_id AND c.is_active = 1
+             JOIN regions r ON r.id = p.region_id AND r.is_active = 1
+             LEFT JOIN ' . $this->availableStockSubquery() . ' stock ON stock.product_id = p.id
+             LEFT JOIN (
+                 SELECT product_id, SUBSTRING_INDEX(GROUP_CONCAT(image_url ORDER BY is_primary DESC, sort_order, id), \',\', 1) AS image_url
+                 FROM product_images GROUP BY product_id
+             ) images ON images.product_id = p.id
+             LEFT JOIN (
+                 SELECT product_id, AVG(rating) AS average_rating, COUNT(*) AS review_count
+                 FROM reviews WHERE status = \'published\' GROUP BY product_id
+             ) review_summary ON review_summary.product_id = p.id
+             WHERE ' . $where . '
+             ORDER BY p.is_featured DESC, p.created_at DESC, p.id DESC
+             LIMIT 8'
+        );
+        $statement->execute($parameters);
+        return $statement->fetchAll();
     }
 
     public function flashSales(): void
@@ -125,7 +252,7 @@ final class StorefrontController extends Controller
             $this->renderSearchUnavailable();
             return;
         }
-        if ($batchCode !== null) {
+        if ($batchCode !== null && count($items) < 6) {
             redirect('/truy-xuat/' . rawurlencode($batchCode));
         }
 
@@ -150,7 +277,19 @@ final class StorefrontController extends Controller
                 $parameters = [];
                 $condition = $this->productSearchCondition($query, $parameters, 'suggest');
                 $statement = Database::connection()->prepare(
-                    'SELECT p.name, p.slug, COALESCE(p.sale_price, p.price) AS price,
+                    'SELECT p.name, p.slug,
+                            COALESCE(
+                                (SELECT fsi.sale_price
+                                 FROM flash_sale_items fsi
+                                 JOIN flash_sales fs ON fs.id = fsi.flash_sale_id
+                                 WHERE fsi.product_id = p.id
+                                   AND fs.status NOT IN (\'draft\', \'cancelled\')
+                                   AND fs.starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                                   AND fs.ends_at > DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                                 ORDER BY fs.ends_at, fsi.id
+                                 LIMIT 1),
+                                NULLIF(p.sale_price, 0), p.price
+                            ) AS price,
                             COALESCE(images.image_url, \'/public/images/no-image.svg\') AS image_url
                      FROM products p
                      JOIN categories c ON c.id = p.category_id AND c.is_active = 1
@@ -446,6 +585,15 @@ final class StorefrontController extends Controller
             $filterErrors[] = 'Giá tối thiểu không thể lớn hơn giá tối đa.';
         }
         $validPriceRange = $minimum === null || $maximum === null || $minimum <= $maximum;
+        $quickInput = $_GET['quick'] ?? [];
+        $allowedQuickFilters = ['sale', 'stock', 'season', 'qr', 'flash'];
+        $quickFilters = is_array($quickInput)
+            ? array_values(array_unique(array_intersect(
+                $allowedQuickFilters,
+                array_map(static fn (mixed $value): string => is_scalar($value) ? (string) $value : '', $quickInput)
+            )))
+            : [];
+        $currentMonth = (int) (new DateTimeImmutable('now', new DateTimeZone('Asia/Ho_Chi_Minh')))->format('n');
         if (app_utf8_length($query) > 100) {
             $query = app_utf8_substr($query, 0, 100);
             $filterErrors[] = 'Từ khóa tìm kiếm đã được giới hạn ở 100 ký tự.';
@@ -483,45 +631,115 @@ final class StorefrontController extends Controller
             $parameters['filter_region_id'] = $regionId;
             $parameters['filter_parent_id'] = $regionId;
         }
+        $flashSaleJoin = 'LEFT JOIN flash_sale_items fsi ON fsi.id = (
+            SELECT active_item.id
+            FROM flash_sale_items active_item
+            JOIN flash_sales active_sale ON active_sale.id = active_item.flash_sale_id
+            WHERE active_item.product_id = p.id
+              AND active_sale.status NOT IN (\'draft\', \'cancelled\')
+              AND active_sale.starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+              AND active_sale.ends_at > DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+            ORDER BY active_sale.ends_at ASC, active_item.id ASC
+            LIMIT 1
+        )';
         if ($validPriceRange && $minimum !== null) {
-            $conditions[] = 'COALESCE(p.sale_price, p.price) >= :minimum_price';
+            $conditions[] = 'COALESCE(fsi.sale_price, NULLIF(p.sale_price, 0), p.price) >= :minimum_price';
             $parameters['minimum_price'] = $minimum;
         }
         if ($validPriceRange && $maximum !== null) {
-            $conditions[] = 'COALESCE(p.sale_price, p.price) <= :maximum_price';
+            $conditions[] = 'COALESCE(fsi.sale_price, NULLIF(p.sale_price, 0), p.price) <= :maximum_price';
             $parameters['maximum_price'] = $maximum;
+        }
+        foreach ($quickFilters as $quickFilter) {
+            if ($quickFilter === 'sale') {
+                $conditions[] = "((p.sale_price > 0 AND p.sale_price < p.price) OR EXISTS (
+                    SELECT 1 FROM flash_sale_items discounted_item
+                    JOIN flash_sales discounted_sale ON discounted_sale.id = discounted_item.flash_sale_id
+                    WHERE discounted_item.product_id = p.id
+                      AND discounted_sale.status NOT IN ('draft', 'cancelled')
+                      AND discounted_sale.starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                      AND discounted_sale.ends_at > DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                      AND discounted_item.sold_quantity < discounted_item.quota
+                      AND discounted_item.sale_price < COALESCE(NULLIF(p.sale_price, 0), p.price)
+                ))";
+            } elseif ($quickFilter === 'stock') {
+                $conditions[] = 'COALESCE(stock.quantity, 0) > 0';
+            } elseif ($quickFilter === 'season') {
+                $conditions[] = 'FIND_IN_SET(:current_month, p.season_months) > 0';
+                $parameters['current_month'] = $currentMonth;
+            } elseif ($quickFilter === 'qr') {
+                $conditions[] = 'EXISTS (SELECT 1 FROM product_batches qr_batch WHERE qr_batch.product_id = p.id AND qr_batch.qr_token <> \'\')';
+            } elseif ($quickFilter === 'flash') {
+                $conditions[] = "EXISTS (
+                    SELECT 1 FROM flash_sale_items active_item
+                    JOIN flash_sales active_sale ON active_sale.id = active_item.flash_sale_id
+                    WHERE active_item.product_id = p.id
+                      AND active_sale.status NOT IN ('draft', 'cancelled')
+                      AND active_sale.starts_at <= DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                      AND active_sale.ends_at > DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)
+                )";
+            }
         }
         $where = implode(' AND ', $conditions);
         $countQuery = Database::connection()->prepare(
             'SELECT COUNT(*) FROM products p
              JOIN regions r ON r.id = p.region_id AND r.is_active = 1
              JOIN categories c ON c.id = p.category_id AND c.is_active = 1
+             ' . (in_array('stock', $quickFilters, true)
+                 ? 'LEFT JOIN ' . $this->availableStockSubquery() . ' stock ON stock.product_id = p.id'
+                 : '') . '
+             ' . (($validPriceRange && ($minimum !== null || $maximum !== null)) ? $flashSaleJoin : '') . '
              WHERE ' . $where
         );
         $countQuery->execute($parameters);
         $total = (int) $countQuery->fetchColumn();
-        $perPage = 12;
+        $perPageInput = $_GET['per_page'] ?? 12;
+        $perPageValue = is_scalar($perPageInput) ? (string) $perPageInput : '';
+        $perPage = in_array($perPageValue, ['12', '24', '48'], true)
+            ? (int) $perPageValue
+            : 12;
         $pages = max(1, (int) ceil($total / $perPage));
         $page = min($page, $pages);
         $sortSql = match ($sort) {
-            'price_asc' => 'COALESCE(p.sale_price, p.price) ASC, p.id DESC',
-            'price_desc' => 'COALESCE(p.sale_price, p.price) DESC, p.id DESC',
-            'best_selling' => 'COALESCE(sales.sold, 0) DESC, p.created_at DESC',
-            default => 'p.created_at DESC, p.id DESC',
+            'price_asc' => 'CASE WHEN COALESCE(stock.quantity, 0) <= 0 THEN 1 ELSE 0 END, COALESCE(fsi.sale_price, NULLIF(p.sale_price, 0), p.price) ASC, p.id DESC',
+            'price_desc' => 'CASE WHEN COALESCE(stock.quantity, 0) <= 0 THEN 1 ELSE 0 END, COALESCE(fsi.sale_price, NULLIF(p.sale_price, 0), p.price) DESC, p.id DESC',
+            'best_selling' => 'CASE WHEN COALESCE(stock.quantity, 0) <= 0 THEN 1 ELSE 0 END, COALESCE(sales.sold, 0) DESC, p.created_at DESC',
+            default => 'CASE WHEN COALESCE(stock.quantity, 0) <= 0 THEN 1 ELSE 0 END, p.created_at DESC, p.id DESC',
         };
         $statement = Database::connection()->prepare(
             'SELECT p.id, p.name, p.slug, p.price, p.sale_price, p.unit, p.sale_unit, p.pack_size, p.pack_size_unit,
                     p.min_stock, p.short_description,
                     r.name AS region_name,
+                    c.name AS category_name,
                     COALESCE(stock.quantity, 0) AS actual_stock,
                     COALESCE(images.image_url, \'/public/images/no-image.svg\') AS image_url,
                     COALESCE(review_summary.average_rating, 0) AS average_rating,
                     COALESCE(review_summary.review_count, 0) AS review_count,
-                    COALESCE(sales.sold, 0) AS sold_quantity
+                    COALESCE(sales.sold, 0) AS sold_quantity,
+                    p.season_months,
+                    nearest_batch.expires_at AS nearest_expiry,
+                    CASE WHEN qr_data.product_id IS NULL THEN 0 ELSE 1 END AS has_qr,
+                    fsi.id AS flash_sale_item_id,
+                    fsi.sale_price AS flash_sale_price,
+                    fsi.quota AS flash_sale_quota,
+                    fsi.sold_quantity AS flash_sale_sold,
+                    fs.name AS flash_sale_name
              FROM products p
              JOIN regions r ON r.id = p.region_id AND r.is_active = 1
              JOIN categories c ON c.id = p.category_id AND c.is_active = 1
              LEFT JOIN ' . $this->availableStockSubquery() . ' stock ON stock.product_id = p.id
+             ' . $flashSaleJoin . '
+             LEFT JOIN flash_sales fs ON fs.id = fsi.flash_sale_id
+             LEFT JOIN (
+                 SELECT product_id, MIN(expires_at) AS expires_at
+                 FROM product_batches
+                 WHERE expires_at IS NOT NULL AND expires_at >= CURDATE()
+                   AND status = \'selling\' AND quantity_remaining > 0
+                 GROUP BY product_id
+             ) nearest_batch ON nearest_batch.product_id = p.id
+             LEFT JOIN (
+                 SELECT DISTINCT product_id FROM product_batches WHERE qr_token <> \'\'
+             ) qr_data ON qr_data.product_id = p.id
              LEFT JOIN (
                  SELECT product_id, SUBSTRING_INDEX(GROUP_CONCAT(image_url ORDER BY is_primary DESC, sort_order, id), \',\', 1) AS image_url
                  FROM product_images GROUP BY product_id
@@ -552,6 +770,14 @@ final class StorefrontController extends Controller
         $regions = Database::connection()->query(
             'SELECT id, name, slug, parent_id, level FROM regions WHERE is_active = 1 ORDER BY level, parent_id, name'
         )->fetchAll();
+        $categoryNames = [];
+        foreach ($categories as $category) {
+            $categoryNames[(int) $category['id']] = (string) $category['name'];
+        }
+        $regionNames = [];
+        foreach ($regions as $region) {
+            $regionNames[(int) $region['id']] = (string) $region['name'];
+        }
         $title = $scopeType === 'region' ? $scope['region']['name'] : ($scopeType === 'category' ? $scope['category']['name'] : 'Cửa hàng nông sản sạch');
         $description = $scopeType === 'region' ? ($scope['region']['description'] ?: 'Nông sản sạch theo vùng miền.') : ($scopeType === 'category' ? ($scope['category']['description'] ?: 'Sản phẩm thuộc danh mục ' . $title . '.') : 'Lọc và tìm nông sản sạch theo vùng miền, danh mục và khoảng giá.');
         $breadcrumbs = [['name' => 'Sản phẩm', 'url' => '/san-pham']];
@@ -560,11 +786,11 @@ final class StorefrontController extends Controller
         } elseif ($scopeType === 'category') {
             $breadcrumbs[] = ['name' => $title, 'url' => null];
         }
-        $this->view('client/shop', [
+        $viewData = [
             'title' => $title,
             'metaDescription' => app_utf8_substr(strip_tags($description), 0, 160),
             'description' => $description,
-            'products' => $statement->fetchAll(),
+            'products' => $statement->fetchAll(PDO::FETCH_ASSOC),
             'categories' => $categories,
             'regions' => $regions,
             'query' => $query,
@@ -577,13 +803,48 @@ final class StorefrontController extends Controller
             'page' => $page,
             'pages' => $pages,
             'total' => $total,
+            'perPage' => $perPage,
+            'quickFilters' => $quickFilters,
+            'currentMonth' => $currentMonth,
+            'categoryNames' => $categoryNames,
+            'regionNames' => $regionNames,
+            'filterAction' => $scopeType === 'region'
+                ? '/vung-mien/' . $scope['region']['slug']
+                : ($scopeType === 'category' ? '/danh-muc/' . $scope['category']['slug'] : '/san-pham'),
+            'isAjaxListing' => isset($_SERVER['HTTP_X_REQUESTED_WITH'])
+                && strtolower((string) $_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest',
             'breadcrumbs' => $breadcrumbs,
             'scope' => $scope,
             'scopeType' => $scopeType,
             'wishlistIds' => $this->currentUserId() === null
                 ? []
                 : (new CustomerEngagementService())->wishlistProductIds((int) $this->currentUserId()),
-        ]);
+        ];
+        if ($total === 0) {
+            $viewData['fallbackProducts'] = $this->fetchProducts('1 = 1', [], 'p.is_featured DESC, p.created_at DESC, p.id DESC', 4);
+        }
+
+        if ($viewData['isAjaxListing']) {
+            ob_start();
+            try {
+                extract($viewData, EXTR_SKIP);
+                require FRONTEND_PATH . '/views/client/shop-results.php';
+                $html = (string) ob_get_clean();
+            } catch (Throwable $exception) {
+                ob_end_clean();
+                throw $exception;
+            }
+            Response::json(true, 'Đã cập nhật danh sách sản phẩm.', [
+                'html' => $html,
+                'total' => $total,
+                'page' => $page,
+                'pages' => $pages,
+            ])->send();
+            return;
+        }
+        $viewData['loadProductSearch'] = true;
+        $viewData['loadCatalog'] = true;
+        $this->view('client/shop', $viewData);
     }
 
     private function fetchProducts(string $extraCondition, array $parameters, string $order, int $limit): array
@@ -848,7 +1109,7 @@ final class StorefrontController extends Controller
                 _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                 _utf8mb4'd' COLLATE utf8mb4_unicode_ci
             ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                COLLATE utf8mb4_unicode_ci LIKE :$parameter COLLATE utf8mb4_unicode_ci ESCAPE '='";
+                COLLATE utf8mb4_unicode_ci LIKE CONVERT(:$parameter USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='";
         }
 
         return '(' . implode(' OR ', $conditions) . ')';
@@ -893,7 +1154,7 @@ final class StorefrontController extends Controller
                      CONVERT(0xC2A0 USING utf8mb4) COLLATE utf8mb4_unicode_ci,
                      _utf8mb4'' COLLATE utf8mb4_unicode_ci
                  ) COLLATE utf8mb4_unicode_ci
-             ) COLLATE utf8mb4_unicode_ci = :batch_code COLLATE utf8mb4_unicode_ci
+             ) COLLATE utf8mb4_unicode_ci = CONVERT(:batch_code USING utf8mb4) COLLATE utf8mb4_unicode_ci
              LIMIT 2"
         );
         $statement->execute(['batch_code' => app_utf8_lower($normalized)]);
@@ -949,7 +1210,8 @@ final class StorefrontController extends Controller
         if (!is_scalar($value) || trim((string) $value) === '') {
             return null;
         }
-        $price = filter_var($value, FILTER_VALIDATE_FLOAT);
+        $normalized = str_replace(['.', ',', ' ', "\u{00A0}"], '', trim((string) $value));
+        $price = filter_var($normalized, FILTER_VALIDATE_FLOAT);
         return $price !== false && $price >= 0 ? (float) $price : null;
     }
 

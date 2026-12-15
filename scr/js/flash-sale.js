@@ -7,33 +7,256 @@
         let reloading = false;
         const progressUrl = root.dataset.progressUrl;
         const hasActiveCampaign = () => root.dataset.hasActive === '1';
+        const lockMobileLoginLinks = (label) => {
+            root.ownerDocument.querySelectorAll('[data-product-flash-sale-mobile-login]').forEach((link) => {
+                link.removeAttribute('href');
+                link.setAttribute('aria-disabled', 'true');
+                link.textContent = label;
+            });
+        };
+        const lockProductForm = (form, reason, mobileLabel) => {
+            form.dataset.flashSaleLocked = '1';
+            const quantity = form.querySelector('[data-product-quantity]');
+            const error = form.querySelector('[data-product-quantity-error]');
+            const availability = form.querySelector('[data-flash-sale-availability]');
+            if (error) {
+                error.textContent = '';
+                error.hidden = true;
+            }
+            if (availability) {
+                availability.textContent = reason;
+                availability.hidden = false;
+            }
+            if (quantity) quantity.dispatchEvent(new Event('input', { bubbles: true }));
+            form.querySelectorAll(
+                '[data-product-quantity], [data-product-quantity-step], [data-product-quantity-preset], button[type="submit"]'
+            ).forEach((control) => { control.disabled = true; });
+            const item = form.closest('[data-flash-item]');
+            const status = item?.querySelector('[data-product-flash-status]');
+            if (status) {
+                status.textContent = mobileLabel === 'Hết suất' ? 'Hết suất' : 'Đã kết thúc';
+                status.hidden = false;
+            }
+            root.ownerDocument.querySelectorAll('[data-product-submit-for]').forEach((button) => {
+                if (button.dataset.productSubmitFor === form.id) {
+                    button.disabled = true;
+                    button.textContent = mobileLabel;
+                }
+            });
+            lockMobileLoginLinks(mobileLabel);
+        };
 
-        const filters = [...root.querySelectorAll('[data-campaign-filter]')];
+        const slots = [...root.querySelectorAll('[data-campaign-slot]')];
+        const endedFilter = root.querySelector('[data-campaign-filter="ended"]');
         const campaigns = [...root.querySelectorAll('[data-flash-campaign]')];
-        if (filters.length) {
-            const applyCampaignFilter = (state) => {
+        if (slots.length || endedFilter) {
+            const endedCampaigns = campaigns.filter((campaign) => campaign.dataset.campaignState === 'ended');
+            const moreControls = root.querySelector('[data-flash-ended-more-controls]');
+            const moreButton = root.querySelector('[data-flash-ended-more]');
+            const selectedBar = root.querySelector('[data-flash-selected-bar]');
+            const selectedName = root.querySelector('[data-selected-campaign-name]');
+            const selectedLabel = root.querySelector('[data-selected-countdown-label]');
+            const selectedCountdown = root.querySelector('[data-selected-countdown]');
+            const reminderButton = root.querySelector('[data-flash-reminder]');
+            const reminderStatus = root.querySelector('[data-flash-reminder-status]');
+            const reminderStorageKey = 'hangvu.flash-sale-reminders';
+            const reminderTimers = new Map();
+            let reminders = [];
+            let endedVisibleLimit = 10;
+            let currentMode = root.dataset.defaultFilter === 'ended' ? 'ended' : 'schedule';
+            let selectedCampaignId = Number(root.dataset.defaultCampaignId) || 0;
+            const setReminderMessage = (message) => {
+                if (reminderStatus) reminderStatus.textContent = message;
+            };
+            const saveReminders = () => {
+                try {
+                    window.localStorage.setItem(reminderStorageKey, JSON.stringify(reminders));
+                    return true;
+                } catch (error) {
+                    setReminderMessage('Không thể lưu lời nhắc trên thiết bị này.');
+                    return false;
+                }
+            };
+            try {
+                const storedReminders = JSON.parse(window.localStorage.getItem(reminderStorageKey) || '[]');
+                if (!Array.isArray(storedReminders)) throw new TypeError('Invalid Flash Sale reminder data.');
+                const now = Date.now();
+                reminders = storedReminders.filter((reminder) => (
+                    reminder
+                    && Number.isInteger(Number(reminder.campaignId))
+                    && typeof reminder.name === 'string'
+                    && Number.isFinite(Date.parse(reminder.startsAt))
+                    && Number.isFinite(Date.parse(reminder.endsAt))
+                    && Date.parse(reminder.endsAt) > now
+                ));
+            } catch (error) {
+                setReminderMessage('Không thể đọc lời nhắc đã lưu trên thiết bị này.');
+            }
+            const syncReminderButton = () => {
+                if (!reminderButton) return;
+                const reminderIsSet = reminders.some(
+                    (reminder) => Number(reminder.campaignId) === Number(reminderButton.dataset.campaignId)
+                );
+                reminderButton.textContent = reminderIsSet ? 'Đã nhắc' : 'Nhắc tôi';
+                reminderButton.setAttribute('aria-pressed', String(reminderIsSet));
+            };
+            const removeReminder = (campaignId) => {
+                reminders = reminders.filter((reminder) => Number(reminder.campaignId) !== campaignId);
+                const timer = reminderTimers.get(campaignId);
+                if (timer) window.clearTimeout(timer);
+                reminderTimers.delete(campaignId);
+                saveReminders();
+                syncReminderButton();
+            };
+            const notifyReminder = (reminder) => {
+                const now = Date.now();
+                if (now >= Date.parse(reminder.endsAt)) {
+                    removeReminder(Number(reminder.campaignId));
+                    return;
+                }
+                if ('Notification' in window && window.Notification.permission === 'granted') {
+                    try {
+                        new window.Notification('Flash Sale bắt đầu', { body: reminder.name });
+                    } catch (error) {
+                        setReminderMessage('Không thể hiện thông báo. Hãy mở lại trang để xem chương trình.');
+                    }
+                }
+                setReminderMessage(`Flash Sale "${reminder.name}" đã bắt đầu.`);
+                removeReminder(Number(reminder.campaignId));
+            };
+            const scheduleReminder = (reminder) => {
+                const campaignId = Number(reminder.campaignId);
+                const delay = Date.parse(reminder.startsAt) - Date.now();
+                if (delay <= 0) {
+                    notifyReminder(reminder);
+                    return;
+                }
+                const timer = window.setTimeout(() => {
+                    if (Date.parse(reminder.startsAt) > Date.now()) {
+                        scheduleReminder(reminder);
+                    } else {
+                        notifyReminder(reminder);
+                    }
+                }, Math.min(delay, 2147480000));
+                reminderTimers.set(campaignId, timer);
+            };
+            const updateSelectedCampaign = (slot) => {
+                const showSchedule = currentMode === 'schedule' && Boolean(slot);
+                if (selectedBar) selectedBar.hidden = !showSchedule;
+                slots.forEach((candidate) => {
+                    const selected = showSchedule && Number(candidate.dataset.campaignId) === selectedCampaignId;
+                    candidate.classList.toggle('is-selected', selected);
+                    candidate.setAttribute('aria-selected', String(selected));
+                });
+                if (!showSchedule) {
+                    if (reminderButton) reminderButton.hidden = true;
+                    return;
+                }
+                const isActive = slot.dataset.campaignState === 'active';
+                if (selectedName) selectedName.textContent = slot.dataset.campaignName || '';
+                if (selectedLabel) selectedLabel.textContent = isActive ? 'Kết thúc trong' : 'Bắt đầu sau';
+                if (selectedCountdown) {
+                    selectedCountdown.dataset.countdownTarget = isActive
+                        ? slot.dataset.endsAt
+                        : slot.dataset.startsAt;
+                    selectedCountdown.setAttribute(
+                        'aria-label',
+                        isActive ? 'Thời gian đến khi kết thúc' : 'Thời gian đến khi bắt đầu'
+                    );
+                }
+                if (reminderButton) {
+                    reminderButton.hidden = isActive;
+                    reminderButton.dataset.campaignId = slot.dataset.campaignId;
+                    reminderButton.dataset.campaignName = slot.dataset.campaignName;
+                    reminderButton.dataset.startsAt = slot.dataset.startsAt;
+                    reminderButton.dataset.endsAt = slot.dataset.endsAt;
+                    syncReminderButton();
+                }
+            };
+            const applyCampaignSelection = () => {
                 let visibleCampaigns = 0;
+                let endedIndex = 0;
                 campaigns.forEach((campaign) => {
-                    const visible = campaign.dataset.campaignState === state;
+                    let visible = false;
+                    if (currentMode === 'ended' && campaign.dataset.campaignState === 'ended') {
+                        visible = endedIndex < endedVisibleLimit;
+                        endedIndex += 1;
+                    } else if (currentMode === 'schedule') {
+                        visible = Number(campaign.dataset.campaignId) === selectedCampaignId;
+                    }
                     campaign.hidden = !visible;
                     if (visible) visibleCampaigns += 1;
                 });
-                filters.forEach((filter) => {
-                    const selected = filter.dataset.campaignFilter === state;
-                    filter.classList.toggle('active', selected);
-                    filter.setAttribute('aria-pressed', String(selected));
-                });
+                const selectedSlot = slots.find(
+                    (slot) => Number(slot.dataset.campaignId) === selectedCampaignId
+                );
+                if (currentMode === 'schedule' && !selectedSlot) {
+                    currentMode = 'ended';
+                    return applyCampaignSelection();
+                }
+                const endedSelected = currentMode === 'ended';
+                if (endedFilter) {
+                    endedFilter.classList.toggle('active', endedSelected);
+                    endedFilter.setAttribute('aria-pressed', String(endedSelected));
+                }
                 const emptyState = root.querySelector('[data-flash-filter-empty]');
                 if (emptyState) emptyState.hidden = visibleCampaigns > 0;
+                if (moreControls) {
+                    moreControls.hidden = !endedSelected || endedCampaigns.length <= endedVisibleLimit;
+                }
+                updateSelectedCampaign(selectedSlot);
             };
-
-            const defaultFilter = ['active', 'upcoming', 'ended'].includes(root.dataset.defaultFilter)
-                ? root.dataset.defaultFilter
-                : 'active';
-            applyCampaignFilter(defaultFilter);
-            filters.forEach((filter) => {
-                filter.addEventListener('click', () => applyCampaignFilter(filter.dataset.campaignFilter));
+            slots.forEach((slot) => {
+                slot.addEventListener('click', () => {
+                    selectedCampaignId = Number(slot.dataset.campaignId);
+                    currentMode = 'schedule';
+                    applyCampaignSelection();
+                });
             });
+            endedFilter?.addEventListener('click', () => {
+                currentMode = 'ended';
+                applyCampaignSelection();
+            });
+            moreButton?.addEventListener('click', () => {
+                endedVisibleLimit += 10;
+                applyCampaignSelection();
+            });
+            reminderButton?.addEventListener('click', async () => {
+                const campaignId = Number(reminderButton.dataset.campaignId);
+                const existing = reminders.some((reminder) => Number(reminder.campaignId) === campaignId);
+                if (existing) {
+                    removeReminder(campaignId);
+                    setReminderMessage('Đã hủy lời nhắc.');
+                    return;
+                }
+                const reminder = {
+                    campaignId,
+                    name: reminderButton.dataset.campaignName || 'Flash Sale',
+                    startsAt: reminderButton.dataset.startsAt || '',
+                    endsAt: reminderButton.dataset.endsAt || '',
+                };
+                if (!Number.isFinite(Date.parse(reminder.startsAt)) || !Number.isFinite(Date.parse(reminder.endsAt))) {
+                    setReminderMessage('Không thể đặt lời nhắc cho khung giờ này.');
+                    return;
+                }
+                reminders.push(reminder);
+                if (!saveReminders()) {
+                    reminders = reminders.filter((entry) => Number(entry.campaignId) !== campaignId);
+                    return;
+                }
+                syncReminderButton();
+                setReminderMessage('Đã đặt lời nhắc trên thiết bị này.');
+                scheduleReminder(reminder);
+                if ('Notification' in window && window.Notification.permission === 'default') {
+                    try {
+                        await window.Notification.requestPermission();
+                    } catch (error) {
+                        setReminderMessage('Lời nhắc đã lưu, nhưng trình duyệt không cấp quyền thông báo.');
+                    }
+                }
+            });
+            reminders.forEach(scheduleReminder);
+            applyCampaignSelection();
         }
 
         const sortSelect = root.querySelector('[data-flash-sort]');
@@ -127,20 +350,29 @@
         }
 
         const estimatedServerNow = () => serverEpoch + (performance.now() - synchronizedAt);
-        const lockActions = () => {
+        const lockActions = (reason = 'Chương trình đã kết thúc; đang cập nhật…', mobileLabel = 'Đã kết thúc') => {
+            root.querySelectorAll('form[data-flash-sale-product-form]').forEach((form) => {
+                lockProductForm(form, reason, mobileLabel);
+            });
+            lockMobileLoginLinks(mobileLabel);
             root.querySelectorAll('[data-flash-action]').forEach((action) => {
+                if (action.closest('form[data-flash-sale-product-form]')) return;
                 action.replaceChildren();
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.disabled = true;
                 button.className = 'btn btn-secondary w-100';
-                button.textContent = 'Chương trình đã kết thúc; đang cập nhật…';
+                button.textContent = reason;
                 action.append(button);
             });
         };
         const updateCountdowns = () => {
             const now = estimatedServerNow();
-            root.querySelectorAll('[data-countdown-target]').forEach((counter) => {
+            const counters = [
+                ...root.querySelectorAll('[data-countdown-target]'),
+                ...root.ownerDocument.querySelectorAll('.flash-sale-banner [data-countdown-target]')
+            ];
+            counters.forEach((counter) => {
                 const target = Date.parse(counter.dataset.countdownTarget || '');
                 const seconds = Math.max(0, Math.ceil((target - now) / 1000));
                 const days = Math.floor(seconds / 86400);
@@ -166,8 +398,8 @@
                 }
                 if (seconds === 0 && !reloading) {
                     reloading = true;
-                    lockActions();
-                    window.setTimeout(() => window.location.reload(), 800);
+                    lockActions('Flash Sale đã hết giờ.', 'Đã kết thúc');
+                    window.setTimeout(() => window.location.reload(), root.dataset.productFlashSale === '1' ? 1500 : 800);
                 }
             });
         };
@@ -179,6 +411,7 @@
                 const sold = Number(item.sold_quantity);
                 const remaining = Math.max(0, quota - sold);
                 const percent = quota > 0 ? Math.min(100, Math.round(sold * 100 / quota)) : 0;
+                const soldRatio = quota > 0 ? sold / quota : 0;
                 card.dataset.sold = String(sold);
                 card.dataset.sortRemaining = String(remaining);
                 const soldCount = card.querySelector('[data-sold-count]');
@@ -189,12 +422,19 @@
                 if (progress) progress.setAttribute('aria-valuenow', String(percent));
                 const bar = card.querySelector('[data-sold-progress]');
                 const flashSaleCard = card.querySelector('.product-card--flash-sale');
+                const productStatus = card.querySelector('[data-product-flash-status]');
+                if (productStatus) {
+                    const statusKey = remaining === 0 ? 'sold-out' : (soldRatio > .8 ? 'low' : '');
+                    productStatus.dataset.status = statusKey;
+                    productStatus.textContent = statusKey === 'sold-out' ? 'Hết suất' : (statusKey === 'low' ? '🔥 Sắp hết' : '');
+                    productStatus.hidden = statusKey === '';
+                }
                 if (bar) {
                     bar.style.width = `${percent}%`;
-                    if (flashSaleCard) {
+                    if (flashSaleCard || productStatus) {
                         bar.dataset.progress = String(percent);
                         bar.classList.remove('flash-sale-progress--green', 'flash-sale-progress--orange', 'flash-sale-progress--red');
-                        bar.classList.add(percent >= 80 ? 'flash-sale-progress--red' : (percent >= 50 ? 'flash-sale-progress--orange' : 'flash-sale-progress--green'));
+                        bar.classList.add(soldRatio > .8 ? 'flash-sale-progress--red' : (soldRatio >= .5 ? 'flash-sale-progress--orange' : 'flash-sale-progress--green'));
                     }
                 }
                 if (flashSaleCard) {
@@ -204,7 +444,7 @@
                     const status = card.querySelector('[data-flash-sale-status]');
                     if (status) {
                         const statusKey = soldOut ? 'sold-out'
-                            : (sold === 0 ? 'new' : (quota > 0 && remaining / quota <= .2 ? 'low' : ''));
+                            : (sold === 0 ? 'new' : (soldRatio > .8 ? 'low' : ''));
                         status.dataset.status = statusKey;
                         status.textContent = statusKey === 'sold-out' ? 'Đã hết suất'
                             : (statusKey === 'new' ? 'Mới mở bán' : (statusKey === 'low' ? '🔥 Sắp hết' : ''));
@@ -212,8 +452,11 @@
                     }
                 }
                 if (remaining === 0) {
+                    const productForm = card.querySelector('form[data-flash-sale-product-form]');
+                    if (productForm) lockProductForm(productForm, 'Flash Sale đã hết suất.', 'Hết suất');
+                    else lockMobileLoginLinks('Hết suất');
                     const action = card.querySelector('[data-flash-action]');
-                    if (action) {
+                    if (action && !productForm) {
                         action.replaceChildren();
                         const button = document.createElement('button');
                         button.type = 'button';
@@ -231,7 +474,10 @@
                 }
                 card.querySelectorAll('input[name="quantity"][data-max-buy]').forEach((input) => {
                     input.max = String(Math.min(Number(input.dataset.maxBuy), remaining));
-                    if (Number(input.value) > Number(input.max)) input.value = input.max;
+                    input.dataset.flashRemaining = String(remaining);
+                    const isProductForm = Boolean(input.closest('form[data-flash-sale-product-form]'));
+                    if (Number(input.value) > Number(input.max) && !isProductForm) input.value = input.max;
+                    if (isProductForm) input.dispatchEvent(new Event('input', { bubbles: true }));
                     syncQuantityButtons(input);
                 });
             });
@@ -253,7 +499,12 @@
                 synchronizedAt = performance.now();
                 updateProgress(data.items || []);
                 if (!data.has_active_campaign && hasActiveCampaign()) {
-                    window.location.reload();
+                    if (root.dataset.productFlashSale === '1') {
+                        lockActions('Flash Sale đã kết thúc.', 'Đã kết thúc');
+                        window.setTimeout(() => window.location.reload(), 1500);
+                    } else {
+                        window.location.reload();
+                    }
                     return;
                 }
                 if (message) message.textContent = '';
@@ -262,6 +513,11 @@
             }
         };
 
+        root.querySelectorAll('[data-sold-progress]').forEach((bar) => {
+            const progress = Number(bar.dataset.progress);
+            const boundedProgress = Number.isFinite(progress) ? Math.min(100, Math.max(0, progress)) : 0;
+            bar.style.width = `${boundedProgress}%`;
+        });
         updateCountdowns();
         window.setInterval(updateCountdowns, 1000);
         if (hasActiveCampaign()) {

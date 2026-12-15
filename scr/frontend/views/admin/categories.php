@@ -51,7 +51,7 @@
                 <div class="form-check mb-2"><input class="form-check-input" id="cat_active_<?= (int) $category['id'] ?>" name="is_active" type="checkbox" <?= (int) $category['is_active'] ? 'checked' : '' ?>><label class="form-check-label" for="cat_active_<?= (int) $category['id'] ?>">Hiển thị</label></div>
                 <button class="btn btn-sm btn-success" type="submit">Lưu</button>
             </form></details>
-            <form class="mt-2" method="post" action="<?= e(url('/admin/categories/' . $category['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa danh mục? Hệ thống sẽ từ chối nếu còn sản phẩm hoặc danh mục con.')"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button></form>
+            <form class="mt-2" method="post" action="<?= e(url('/admin/categories/' . $category['id'] . '/delete')) ?>" data-confirm="Xóa danh mục? Hệ thống sẽ từ chối nếu còn sản phẩm hoặc danh mục con."><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button></form>
         </td><?php endif; ?></tr>
     <?php endforeach; ?></tbody>
 </table></div>

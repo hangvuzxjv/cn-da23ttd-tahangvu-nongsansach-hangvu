@@ -110,6 +110,7 @@ final class VoucherWalletService
 
     public function publicVouchers(?int $userId = null, ?int $limit = null): array
     {
+        $this->ensureCurrentPublicVoucher();
         $sql = 'SELECT v.*,
                        EXISTS(SELECT 1 FROM user_vouchers uv
                               WHERE uv.user_id = :user_id AND uv.voucher_id = v.id) AS is_saved,
@@ -122,10 +123,26 @@ final class VoucherWalletService
                 FROM vouchers v
                 WHERE v.audience = \'public\' AND v.status = \'active\'
                   AND v.starts_at <= NOW() AND v.ends_at >= NOW()
-                  AND (v.usage_limit IS NULL OR v.used_count < v.usage_limit)
-                ORDER BY v.ends_at, v.id DESC';
+                  AND (v.usage_limit IS NULL OR v.used_count < v.usage_limit)';
         if ($limit !== null) {
-            $sql .= ' LIMIT :limit';
+            $sql .= ' AND NOT EXISTS (
+                          SELECT 1 FROM vouchers alternative
+                          WHERE alternative.audience = \'public\' AND alternative.status = \'active\'
+                            AND alternative.starts_at <= NOW() AND alternative.ends_at >= NOW()
+                            AND (alternative.usage_limit IS NULL OR alternative.used_count < alternative.usage_limit)
+                            AND alternative.discount_type = v.discount_type
+                            AND (alternative.ends_at < v.ends_at
+                                 OR (alternative.ends_at = v.ends_at AND alternative.id > v.id))
+                      )
+                      ORDER BY CASE v.discount_type
+                                   WHEN \'percent\' THEN 1
+                                   WHEN \'fixed\' THEN 2
+                                   WHEN \'shipping\' THEN 3
+                                   ELSE 4
+                               END, v.ends_at, v.id DESC
+                      LIMIT :limit';
+        } else {
+            $sql .= ' ORDER BY v.ends_at, v.id DESC';
         }
         $query = $this->database->prepare($sql);
         $query->bindValue(':user_id', $userId ?? 0, PDO::PARAM_INT);
@@ -134,6 +151,105 @@ final class VoucherWalletService
         }
         $query->execute();
         return $query->fetchAll();
+    }
+
+    private function ensureCurrentPublicVoucher(): void
+    {
+        $lockName = 'nongsan-public-voucher-generation';
+        $lock = $this->database->prepare('SELECT GET_LOCK(:lock_name, 5)');
+        $lock->execute(['lock_name' => $lockName]);
+        if ((int) $lock->fetchColumn() !== 1) {
+            throw new RuntimeException('Could not acquire the public voucher generation lock.');
+        }
+
+        try {
+            $this->database->beginTransaction();
+            $current = $this->database->query(
+                "SELECT discount_type FROM vouchers
+                 WHERE audience = 'public' AND status = 'active'
+                   AND starts_at <= NOW() AND ends_at >= NOW()
+                   AND (usage_limit IS NULL OR used_count < usage_limit)
+                 GROUP BY discount_type"
+            );
+            $activeTypes = array_fill_keys(
+                array_map('strval', $current->fetchAll(PDO::FETCH_COLUMN)),
+                true
+            );
+
+            $now = new DateTimeImmutable('now', new DateTimeZone('Asia/Ho_Chi_Minh'));
+            $weekStart = $now->modify('monday this week')->setTime(0, 0);
+            $weekEnd = $weekStart->modify('+6 days')->setTime(23, 59, 59);
+            $templates = [
+                'percent' => [
+                    'code_type' => 'PERCENT',
+                    'value' => 10,
+                    'minimum' => 200000,
+                    'maximum' => 30000,
+                    'description' => 'Giảm 10% tối đa 30.000 đồng cho đơn từ 200.000 đồng.',
+                ],
+                'fixed' => [
+                    'code_type' => 'FIXED',
+                    'value' => 20000,
+                    'minimum' => 150000,
+                    'maximum' => null,
+                    'description' => 'Giảm 20.000 đồng cho đơn từ 150.000 đồng.',
+                ],
+                'shipping' => [
+                    'code_type' => 'FREESHIP',
+                    'value' => 1,
+                    'minimum' => 300000,
+                    'maximum' => null,
+                    'description' => 'Miễn phí vận chuyển cho đơn từ 300.000 đồng.',
+                ],
+            ];
+            $insert = $this->database->prepare(
+                'INSERT INTO vouchers
+                    (code, description, discount_type, discount_value, minimum_order, maximum_discount,
+                     usage_limit, per_user_limit, starts_at, ends_at, status, audience, auto_rule,
+                     is_auto_generated)
+                 VALUES
+                    (:code, :description, :type, :value, :minimum, :maximum, 200, 1, :starts, :ends,
+                     \'active\', \'public\', \'none\', 1)'
+            );
+            $exists = $this->database->prepare('SELECT 1 FROM vouchers WHERE code = :code LIMIT 1');
+            foreach ($templates as $discountType => $template) {
+                if (isset($activeTypes[$discountType])) {
+                    continue;
+                }
+                $codePrefix = 'NS-' . $template['code_type'] . '-' . $now->format('md');
+                $code = '';
+                for ($suffix = 1; $suffix <= 100; $suffix++) {
+                    $candidate = $codePrefix . ($suffix === 1 ? '' : '-' . $suffix);
+                    $exists->execute(['code' => $candidate]);
+                    if ($exists->fetchColumn() === false) {
+                        $code = $candidate;
+                        break;
+                    }
+                }
+                if ($code === '') {
+                    throw new RuntimeException('Could not generate a unique public voucher code.');
+                }
+                $insert->execute([
+                    'code' => $code,
+                    'description' => $template['description'],
+                    'type' => $discountType,
+                    'value' => $template['value'],
+                    'minimum' => $template['minimum'],
+                    'maximum' => $template['maximum'],
+                    'starts' => $weekStart->format('Y-m-d H:i:s'),
+                    'ends' => $weekEnd->format('Y-m-d H:i:s'),
+                ]);
+            }
+            $this->database->commit();
+        } catch (Throwable $exception) {
+            if ($this->database->inTransaction()) {
+                $this->database->rollBack();
+            }
+            throw $exception;
+        } finally {
+            $release = $this->database->prepare('SELECT RELEASE_LOCK(:lock_name)');
+            $release->execute(['lock_name' => $lockName]);
+        }
     }
 
     public function claimPublicVoucher(int $userId, int $voucherId): bool
@@ -234,6 +350,9 @@ final class VoucherWalletService
 
     public static function formatDiscount(array $voucher): string
     {
+        if ($voucher['discount_type'] === 'shipping') {
+            return 'Miễn phí vận chuyển';
+        }
         if ($voucher['discount_type'] === 'percent') {
             $percent = rtrim(rtrim(number_format((float) $voucher['discount_value'], 2, '.', ''), '0'), '.');
             $label = 'Giảm ' . $percent . '%';
@@ -277,12 +396,13 @@ final class VoucherWalletService
         )->execute(['order_id' => $orderId]);
     }
 
-    public function grantWelcomeSafely(int $userId): void
+    public function grantWelcomeSafely(int $userId): bool
     {
         try {
-            $this->grantWelcome($userId);
+            return $this->grantWelcome($userId);
         } catch (Throwable $exception) {
             error_log('Welcome voucher grant failed (user=' . $userId . '): ' . $exception->getMessage());
+            return false;
         }
     }
 
@@ -467,7 +587,7 @@ final class VoucherWalletService
         }
     }
 
-    private function grantWelcome(int $userId): void
+    private function grantWelcome(int $userId): bool
     {
         $this->database->beginTransaction();
         try {
@@ -480,17 +600,18 @@ final class VoucherWalletService
             $userQuery->execute(['id' => $userId]);
             if ($userQuery->fetchColumn() === false) {
                 $this->database->commit();
-                return;
+                return false;
             }
 
             $this->database->exec(
                 "INSERT INTO vouchers
                     (code, description, discount_type, discount_value, minimum_order, maximum_discount,
-                     usage_limit, per_user_limit, starts_at, ends_at, status, audience, auto_rule, valid_days_after_grant)
+                     usage_limit, per_user_limit, starts_at, ends_at, status, audience, auto_rule,
+                     valid_days_after_grant, is_auto_generated)
                  VALUES
-                    ('CHAOMUNG', 'Giảm 10% tối đa 50.000 đồng cho đơn từ 100.000 đồng.',
-                     'percent', 10, 100000, 50000, NULL, 1, CURRENT_TIMESTAMP,
-                     DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY), 'active', 'targeted', 'welcome', 30)
+                       ('CHAOMUNG', 'Giảm 10% tối đa 50.000 đồng cho đơn từ 100.000 đồng.',
+                        'percent', 10, 100000, 50000, NULL, 1, CURRENT_TIMESTAMP,
+                     DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 7 DAY), 'active', 'targeted', 'welcome', 7, 1)
                  ON DUPLICATE KEY UPDATE
                     description = VALUES(description),
                     discount_type = VALUES(discount_type),
@@ -500,11 +621,12 @@ final class VoucherWalletService
                     usage_limit = NULL,
                     per_user_limit = 1,
                     starts_at = CURRENT_TIMESTAMP,
-                    ends_at = GREATEST(ends_at, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 30 DAY)),
+                    ends_at = GREATEST(ends_at, DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 7 DAY)),
                     status = 'active',
                     audience = 'targeted',
                     auto_rule = 'welcome',
-                    valid_days_after_grant = 30"
+                    valid_days_after_grant = 7,
+                    is_auto_generated = 1"
             );
             $voucherQuery = $this->database->prepare(
                 'SELECT * FROM vouchers WHERE code = :code FOR UPDATE'
@@ -526,8 +648,10 @@ final class VoucherWalletService
                    AND (usage_limit IS NULL OR used_count < usage_limit)
                  ORDER BY id FOR UPDATE"
             );
+            $granted = false;
             foreach ($welcomeQuery->fetchAll() as $welcomeVoucher) {
                 if ($this->grantOne($userId, $welcomeVoucher, 'welcome')) {
+                    $granted = true;
                     AuditLog::record(
                         null,
                         'voucher_auto_granted',
@@ -539,6 +663,7 @@ final class VoucherWalletService
                 }
             }
             $this->database->commit();
+            return $granted;
         } catch (Throwable $exception) {
             if ($this->database->inTransaction()) {
                 $this->database->rollBack();

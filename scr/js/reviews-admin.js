@@ -3,7 +3,6 @@
     document.querySelectorAll('form[data-review-admin-action]').forEach((form) => {
         form.addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
             const button = form.querySelector('button[type="submit"]');
             const message = document.querySelector('[data-review-admin-message]');
             if (button) button.disabled = true;
@@ -46,15 +45,11 @@
                             : (result.data.status === 'hidden' ? 'Đã ẩn' : 'Chờ duyệt');
                     }
                 }
-                if (message) {
-                    message.className = 'alert alert-success';
-                    message.textContent = result.message;
-                }
+                window.AppToast.show(result.message, 'success');
+                if (message) message.hidden = true;
             } catch (error) {
-                if (message) {
-                    message.className = 'alert alert-danger';
-                    message.textContent = error.message;
-                }
+                window.AppToast.show(error instanceof Error ? error.message : 'Không thể cập nhật đánh giá.', 'error');
+                if (message) message.hidden = true;
             } finally {
                 if (button) button.disabled = false;
             }

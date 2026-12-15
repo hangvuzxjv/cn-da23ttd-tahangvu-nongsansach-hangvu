@@ -1,8 +1,7 @@
 (() => {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || '';
-    const message = document.getElementById('mail-admin-message');
 
-    const submit = async (url, body = null) => {
+    const submit = async (url, body = null, persistOnReload = false) => {
         if (body instanceof FormData && !body.has('_token')) {
             body.set('_token', csrf);
         }
@@ -10,8 +9,12 @@
         if (body) headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
         const response = await fetch(url, { method: 'POST', headers, body });
         const result = await response.json();
-        message.className = `alert ${result.success ? 'alert-success' : 'alert-danger'}`;
-        message.textContent = result.message;
+        if (!response.ok || typeof result.success !== 'boolean' || typeof result.message !== 'string') {
+            throw new Error(result.message || 'Máy chủ trả về phản hồi không hợp lệ.');
+        }
+        window.AppToast.show(result.message, result.success ? 'success' : 'error', {
+            persistOnReload: persistOnReload && result.success
+        });
         return result;
     };
 
@@ -19,31 +22,28 @@
         event.preventDefault();
         const form = event.currentTarget;
         try {
-            const result = await submit(form.action, new URLSearchParams(new FormData(form)));
+            const result = await submit(form.action, new URLSearchParams(new FormData(form)), true);
             if (result.success) window.location.reload();
-        } catch {
-            message.className = 'alert alert-danger';
-            message.textContent = 'Chưa thể lưu cấu hình gửi email.';
+        } catch (error) {
+            window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể lưu cấu hình gửi email.', 'error');
         }
     });
 
     document.getElementById('mail-test-button')?.addEventListener('click', async (event) => {
         try {
             await submit(event.currentTarget.dataset.url);
-        } catch {
-            message.className = 'alert alert-danger';
-            message.textContent = 'Chưa thể gửi thư kiểm tra.';
+        } catch (error) {
+            window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể gửi thư kiểm tra.', 'error');
         }
     });
 
     document.querySelectorAll('.mail-resend-button').forEach((button) => {
         button.addEventListener('click', async () => {
             try {
-                await submit(button.dataset.url);
+                await submit(button.dataset.url, null, true);
                 window.setTimeout(() => window.location.reload(), 700);
-            } catch {
-                message.className = 'alert alert-danger';
-                message.textContent = 'Chưa thể gửi lại email.';
+            } catch (error) {
+                window.AppToast.show(error instanceof Error ? error.message : 'Chưa thể gửi lại email.', 'error');
             }
         });
     });

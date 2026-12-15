@@ -11,6 +11,10 @@ $previewUnitLabel = ProductUnitFormatter::shortLabel(
     $previewSizeUnit !== '' ? $previewSizeUnit : null
 );
 $maxNewImages = max(0, 8 - count($images));
+$selectedSeasonMonths = array_map(
+    'intval',
+    explode(',', (string) $value('season_months'))
+);
 $previewPrice = $value('price');
 $initialPreview = 'Chọn đơn vị bán và nhập giá để xem trước.';
 if ($previewSaleUnit !== '' && $previewUnitLabel !== '' && is_numeric($previewPrice) && (float) $previewPrice > 0) {
@@ -87,6 +91,16 @@ if ($previewSaleUnit !== '' && $previewUnitLabel !== '' && is_numeric($previewPr
         <div class="col-md-6"><label class="form-label" for="storage_instructions">Hướng dẫn bảo quản</label><textarea class="form-control" id="storage_instructions" name="storage_instructions" rows="3"><?= e($value('storage_instructions')) ?></textarea></div>
         <div class="col-md-6"><label class="form-label" for="certifications">Chứng nhận</label><textarea class="form-control" id="certifications" name="certifications" rows="3"><?= e($value('certifications')) ?></textarea></div>
         <div class="col-md-6"><label class="form-label" for="season">Mùa vụ</label><textarea class="form-control" id="season" name="season" maxlength="255" rows="2"><?= e($value('season')) ?></textarea></div>
+        <div class="col-md-6">
+            <label class="form-label" for="season_months">Tháng thu hoạch</label>
+            <select class="form-select<?= isset($errors['season_months']) ? ' is-invalid' : '' ?>" id="season_months" name="season_months[]" multiple size="4" aria-describedby="season-months-help">
+                <?php foreach (range(1, 12) as $month): ?>
+                    <option value="<?= $month ?>" <?= in_array($month, $selectedSeasonMonths, true) ? 'selected' : '' ?>>Tháng <?= $month ?></option>
+                <?php endforeach; ?>
+            </select>
+            <div class="form-text" id="season-months-help">Chọn các tháng sản phẩm vào vụ để tự hiển thị trên trang chủ.</div>
+            <?php if (isset($errors['season_months'])): ?><div class="invalid-feedback d-block"><?= e($errors['season_months']) ?></div><?php endif; ?>
+        </div>
         <div class="col-md-6"><label class="form-label" for="nutrition">Thông tin dinh dưỡng</label><textarea class="form-control" id="nutrition" name="nutrition" rows="2"><?= e($value('nutrition')) ?></textarea></div>
         <div class="col-md-6"><label class="form-label" for="preparation">Sơ chế và sử dụng</label><textarea class="form-control" id="preparation" name="preparation" rows="2"><?= e($value('preparation')) ?></textarea></div>
         <div class="col-md-6"><label class="form-label" for="tags">Thẻ/từ khóa</label><input class="form-control" id="tags" name="tags" maxlength="500" value="<?= e($value('tags')) ?>"></div>
@@ -179,7 +193,7 @@ if ($previewSaleUnit !== '' && $previewUnitLabel !== '' && is_numeric($previewPr
                 </div>
                 <input type="hidden" name="image_ids[]" value="<?= (int) $image['id'] ?>">
                 <button class="btn btn-sm btn-outline-success mt-2" type="button" data-set-existing-primary>Chọn làm ảnh đại diện</button>
-                <button class="btn btn-sm btn-outline-danger mt-2" type="submit" formaction="<?= e(url('/admin/products/images/' . $image['id'] . '/delete')) ?>" formmethod="post" onclick="return confirm('Xóa ảnh này?')">Xóa ảnh</button>
+                <button class="btn btn-sm btn-outline-danger mt-2" type="submit" formaction="<?= e(url('/admin/products/images/' . $image['id'] . '/delete')) ?>" formmethod="post" data-confirm="Xóa ảnh này?">Xóa ảnh</button>
             </div></div><?php endforeach; ?>
         </div><button class="btn btn-outline-success mt-3" type="submit">Lưu thứ tự ảnh</button>
     </form>

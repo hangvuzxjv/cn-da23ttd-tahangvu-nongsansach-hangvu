@@ -27,6 +27,39 @@
         navigationToggle.setAttribute('aria-label', open ? 'Đóng menu' : 'Mở menu');
     };
 
+    const navigationGroups = navigation
+        ? Array.from(navigation.querySelectorAll('[data-admin-nav-group]'))
+        : [];
+    const navigationStorageKey = 'admin-navigation-groups';
+    let savedNavigationGroups = {};
+    try {
+        const storedGroups = window.localStorage.getItem(navigationStorageKey);
+        const parsedGroups = storedGroups ? JSON.parse(storedGroups) : {};
+        if (parsedGroups && typeof parsedGroups === 'object' && !Array.isArray(parsedGroups)) {
+            savedNavigationGroups = parsedGroups;
+        }
+    } catch (error) {
+        console.warn('Unable to restore admin navigation group state.', error);
+    }
+
+    navigationGroups.forEach((group) => {
+        const groupKey = group.dataset.adminNavGroup;
+        const containsCurrentPage = Boolean(group.querySelector('[aria-current="page"]'));
+        if (containsCurrentPage) {
+            group.open = true;
+        } else if (typeof savedNavigationGroups[groupKey] === 'boolean') {
+            group.open = savedNavigationGroups[groupKey];
+        }
+        group.addEventListener('toggle', () => {
+            savedNavigationGroups[groupKey] = group.open;
+            try {
+                window.localStorage.setItem(navigationStorageKey, JSON.stringify(savedNavigationGroups));
+            } catch (error) {
+                console.warn('Unable to save admin navigation group state.', error);
+            }
+        });
+    });
+
     menuToggles.forEach((toggle) => {
         toggle.addEventListener('click', () => {
             const open = toggle.getAttribute('aria-expanded') !== 'true';

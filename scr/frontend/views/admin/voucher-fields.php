@@ -104,13 +104,14 @@ $fieldError = static function (string $name) use ($voucherErrors): string {
                 <select class="form-select <?= isset($voucherErrors['discount_type']) ? 'is-invalid' : '' ?>" id="voucher-discount-type" name="discount_type">
                     <option value="fixed" <?= ($voucherValues['discount_type'] ?? 'fixed') === 'fixed' ? 'selected' : '' ?>>Số tiền (đ)</option>
                     <option value="percent" <?= ($voucherValues['discount_type'] ?? '') === 'percent' ? 'selected' : '' ?>>Phần trăm (%)</option>
+                    <option value="shipping" <?= ($voucherValues['discount_type'] ?? '') === 'shipping' ? 'selected' : '' ?>>Miễn phí vận chuyển</option>
                 </select>
-                <div class="form-text">Chọn một trong hai cách tính mức giảm.</div>
+                <div class="form-text">Chọn cách giảm tiền hàng hoặc miễn phí vận chuyển.</div>
                 <?= $fieldError('discount_type') ?>
             </div>
             <div class="col-md-4">
                 <label class="form-label" for="voucher-discount-value">Giá trị giảm</label>
-                <input class="form-control <?= isset($voucherErrors['discount_value']) ? 'is-invalid' : '' ?>" id="voucher-discount-value" type="number" name="discount_value" min="1" step="1" required value="<?= e($voucherValues['discount_value'] ?? '') ?>" aria-describedby="voucher-discount-value-help">
+                <input class="form-control <?= isset($voucherErrors['discount_value']) ? 'is-invalid' : '' ?>" id="voucher-discount-value" type="number" name="discount_value" min="1" step="1" required value="<?= e($voucherValues['discount_value'] ?? (($voucherValues['discount_type'] ?? '') === 'shipping' ? 1 : '')) ?>" aria-describedby="voucher-discount-value-help">
                 <div class="form-text" id="voucher-discount-value-help">Số tiền phải lớn hơn 0; phần trăm từ 1 đến 100.</div>
                 <?= $fieldError('discount_value') ?>
             </div>
@@ -217,6 +218,7 @@ $fieldError = static function (string $name) use ($voucherErrors): string {
     const discountValue = document.getElementById('voucher-discount-value');
     const maximumWrap = document.getElementById('voucher-maximum-wrap');
     const maximumInput = document.getElementById('voucher-maximum');
+    const discountValueHelp = document.getElementById('voucher-discount-value-help');
     const audience = document.getElementById('voucher-audience');
     const autoRuleWrap = document.getElementById('voucher-auto-rule-wrap');
     const validDaysWrap = document.getElementById('voucher-valid-days-wrap');
@@ -224,12 +226,20 @@ $fieldError = static function (string $name) use ($voucherErrors): string {
     const showValidDaysError = <?= isset($voucherErrors['valid_days_after_grant']) ? 'true' : 'false' ?>;
     const updateMaximumVisibility = () => {
         const isPercent = discountType.value === 'percent';
+        const isShipping = discountType.value === 'shipping';
         maximumWrap.hidden = !isPercent;
         maximumInput.disabled = !isPercent;
+        discountValue.disabled = isShipping;
+        discountValueHelp.textContent = isShipping
+            ? 'Voucher sẽ trừ phí vận chuyển theo đơn hàng và vùng giao.'
+            : 'Số tiền phải lớn hơn 0; phần trăm từ 1 đến 100.';
         if (isPercent) {
             discountValue.max = '100';
         } else {
             discountValue.removeAttribute('max');
+        }
+        if (isShipping) {
+            discountValue.value = '1';
         }
     };
     discountType.addEventListener('change', updateMaximumVisibility);

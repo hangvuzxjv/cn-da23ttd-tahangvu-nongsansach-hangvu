@@ -48,7 +48,7 @@
                         <td><?= $holderUsed ? 'Đã sử dụng' : 'Chưa sử dụng' ?></td>
                         <td class="text-end">
                             <?php if (!$holderUsed && Auth::can('vouchers.manage')): ?>
-                                <form method="post" action="<?= e(url('/admin/vouchers/' . $voucherId . '/revoke')) ?>" onsubmit="return confirm('Thu hồi voucher này khỏi ví khách?')">
+                                <form method="post" action="<?= e(url('/admin/vouchers/' . $voucherId . '/revoke')) ?>" data-confirm="Thu hồi voucher này khỏi ví khách?">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="user_voucher_id" value="<?= (int) $holder['user_voucher_id'] ?>">
                                     <button class="btn btn-sm btn-outline-danger" type="submit">Thu hồi</button>

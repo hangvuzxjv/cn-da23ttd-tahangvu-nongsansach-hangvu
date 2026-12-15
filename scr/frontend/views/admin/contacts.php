@@ -15,6 +15,10 @@
             <div class="col-12 col-md-6"><label class="form-label" for="storePhone">Số điện thoại</label><input class="form-control" id="storePhone" name="phone" maxlength="30" value="<?= e($storeContact['phone']) ?>"></div>
             <div class="col-12 col-md-6"><label class="form-label" for="storeEmail">Email liên hệ</label><input class="form-control" id="storeEmail" type="email" name="email" maxlength="190" value="<?= e($storeContact['email']) ?>"></div>
             <div class="col-12 col-md-6"><label class="form-label" for="storeBusinessHours">Giờ làm việc</label><input class="form-control" id="storeBusinessHours" name="business_hours" maxlength="180" value="<?= e($storeContact['business_hours']) ?>"></div>
+            <div class="col-12"><h3 class="h6 mb-0">Mạng xã hội (URL HTTPS)</h3></div>
+            <div class="col-12 col-md-4"><label class="form-label" for="storeFacebook">Facebook</label><input class="form-control" id="storeFacebook" type="url" name="facebook" maxlength="500" value="<?= e($storeContact['facebook']) ?>"></div>
+            <div class="col-12 col-md-4"><label class="form-label" for="storeInstagram">Instagram</label><input class="form-control" id="storeInstagram" type="url" name="instagram" maxlength="500" value="<?= e($storeContact['instagram']) ?>"></div>
+            <div class="col-12 col-md-4"><label class="form-label" for="storeTikTok">TikTok</label><input class="form-control" id="storeTikTok" type="url" name="tiktok" maxlength="500" value="<?= e($storeContact['tiktok']) ?>"></div>
             <div class="col-12"><button class="btn btn-outline-success" type="submit">Lưu thông tin cửa hàng</button></div>
         </form>
     </div>

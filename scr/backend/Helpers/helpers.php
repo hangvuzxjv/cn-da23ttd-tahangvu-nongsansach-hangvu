@@ -182,6 +182,27 @@ function is_internal_redirect_path(string $path): bool
         && preg_match('/[\r\n]/', $path) !== 1;
 }
 
+function is_safe_banner_link(string $link): bool
+{
+    if ($link === '') {
+        return true;
+    }
+    if (preg_match('/[\x00-\x20\x7f]/', $link) === 1) {
+        return false;
+    }
+    if (is_internal_redirect_path($link)) {
+        return true;
+    }
+
+    $parts = parse_url($link);
+    return filter_var($link, FILTER_VALIDATE_URL) !== false
+        && is_array($parts)
+        && strtolower((string) ($parts['scheme'] ?? '')) === 'https'
+        && !empty($parts['host'])
+        && !isset($parts['user'])
+        && !isset($parts['pass']);
+}
+
 function asset(string $path): string
 {
     return url($path);
@@ -248,7 +269,24 @@ function absolute_url(string $path): string
         throw new RuntimeException('Cấu hình app.url phải là URL http/https hợp lệ, không chứa thông tin đăng nhập.');
     }
 
-    return $baseUrl . '/' . ltrim($path, '/');
+    $origin = strtolower((string) $parts['scheme']) . '://' . $parts['host'];
+    if (isset($parts['port'])) {
+        $origin .= ':' . $parts['port'];
+    }
+
+    $configuredPath = rtrim((string) ($parts['path'] ?? ''), '/');
+    $applicationPath = rtrim(BASE_URL, '/');
+    if ($applicationPath !== '') {
+        if ($configuredPath === ''
+            || $applicationPath === $configuredPath
+            || str_starts_with($applicationPath, $configuredPath . '/')) {
+            $configuredPath = $applicationPath;
+        } else {
+            $configuredPath .= $applicationPath;
+        }
+    }
+
+    return $origin . $configuredPath . '/' . ltrim($path, '/');
 }
 
 function remember_form_data(array $data): void

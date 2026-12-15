@@ -80,13 +80,27 @@
 
     const confirmForm = details.querySelector('[data-stocktake-confirm]');
     if (confirmForm) {
-        confirmForm.addEventListener('submit', (event) => {
+        confirmForm.addEventListener('submit', async (event) => {
+            if (confirmForm.dataset.confirmBypass === '1') {
+                delete confirmForm.dataset.confirmBypass;
+                return;
+            }
+            event.preventDefault();
+            if (confirmForm.dataset.confirmPending === '1') return;
+            confirmForm.dataset.confirmPending = '1';
+            const submitter = event.submitter instanceof HTMLElement ? event.submitter : null;
             const uncounted = rows.filter((row) => row.dataset.savedCountedQuantity === '').length;
             const message = uncounted > 0
                 ? `Còn ${uncounted} dòng chưa đếm, các dòng này sẽ được giữ nguyên tồn. Bạn có muốn tiếp tục xác nhận kiểm kê?`
                 : 'Xác nhận kiểm kê và ghi nhận chênh lệch vào nhật ký kho?';
-            if (!window.confirm(message)) {
-                event.preventDefault();
+            try {
+                if (!(await window.AppConfirm.confirm(message))) return;
+                confirmForm.dataset.confirmBypass = '1';
+                if (submitter) confirmForm.requestSubmit(submitter);
+                else confirmForm.requestSubmit();
+            } finally {
+                delete confirmForm.dataset.confirmPending;
+                delete confirmForm.dataset.confirmBypass;
             }
         });
     }

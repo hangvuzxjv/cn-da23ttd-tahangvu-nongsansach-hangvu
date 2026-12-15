@@ -21,11 +21,11 @@
                         <input type="checkbox" class="d-none" name="remove_image" value="1" data-image-clear>
                         <button class="btn btn-sm btn-outline-danger mt-2" type="button" data-image-clear-button aria-pressed="false">Xóa ảnh hiện tại</button>
                     <?php endif; ?>
-                    <small class="form-text text-secondary d-block">Có thể để trống để dùng hình minh họa mặc định. Nên dùng ảnh ngang tối thiểu 1600 px, tỷ lệ khoảng 16:6 (ví dụ 1600 × 600 px).</small>
+                    <small class="form-text text-secondary d-block">Có thể để trống để dùng hình minh họa mặc định. Nên dùng ảnh ngang tối thiểu 1920 × 800 px (tỷ lệ khoảng 2.4:1); banner sẽ cắt ảnh vừa khung.</small>
                 </div>
                 <div class="col-12"><label class="form-label" for="banner-description">Mô tả ngắn</label><input class="form-control" id="banner-description" name="description" maxlength="300" value="<?= e($editBanner['description'] ?? '') ?>"></div>
                 <div class="col-md-4"><label class="form-label" for="banner-button">Nhãn nút</label><input class="form-control" id="banner-button" name="button_label" maxlength="80" value="<?= e($editBanner['button_label'] ?? '') ?>" placeholder="Xem sản phẩm"></div>
-                <div class="col-md-8"><label class="form-label" for="banner-link">Liên kết tùy chọn</label><input class="form-control" id="banner-link" name="link_url" maxlength="500" value="<?= e($editBanner['link_url'] ?? '') ?>" placeholder="/san-pham"></div>
+                <div class="col-md-8"><label class="form-label" for="banner-link">Liên kết tùy chọn</label><input class="form-control" id="banner-link" name="link_url" maxlength="500" value="<?= e($editBanner['link_url'] ?? '') ?>" placeholder="/san-pham hoặc https://example.com"><small class="form-text text-secondary">Chỉ dùng đường dẫn nội bộ hoặc HTTPS. Để trống nhãn hoặc liên kết để ẩn nút.</small></div>
                 <div class="col-md-3"><label class="form-label" for="banner-order">Thứ tự</label><input class="form-control" id="banner-order" name="sort_order" type="number" min="0" max="2147483647" value="<?= e($editBanner['sort_order'] ?? 0) ?>"></div>
                 <div class="col-md-3"><label class="form-label" for="banner-status">Trạng thái</label><select class="form-select" id="banner-status" name="status"><option value="active" <?= ($editBanner['status'] ?? 'active') === 'active' ? 'selected' : '' ?>>Đang hiện</option><option value="inactive" <?= ($editBanner['status'] ?? '') === 'inactive' ? 'selected' : '' ?>>Đang ẩn</option></select></div>
                 <div class="col-12"><button class="btn btn-success" type="submit"><?= $editBanner ? 'Lưu thay đổi' : 'Thêm banner' ?></button></div>
@@ -47,7 +47,7 @@
                 <td><div class="d-flex justify-content-end flex-wrap gap-2">
                     <a class="btn btn-sm btn-outline-success" href="<?= e(url('/admin/content/banners/' . $banner['id'] . '/edit')) ?>">Sửa</a>
                     <form method="post" action="<?= e(url('/admin/content/banners/' . $banner['id'] . '/toggle')) ?>"><?= csrf_field() ?><button class="btn btn-sm btn-outline-secondary" type="submit"><?= $banner['status'] === 'active' ? 'Ẩn' : 'Hiện' ?></button></form>
-                    <form method="post" action="<?= e(url('/admin/content/banners/' . $banner['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa banner này?');"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button></form>
+                    <form method="post" action="<?= e(url('/admin/content/banners/' . $banner['id'] . '/delete')) ?>" data-confirm="Xóa banner này?"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button></form>
                 </div></td>
             </tr>
         <?php endforeach; ?>

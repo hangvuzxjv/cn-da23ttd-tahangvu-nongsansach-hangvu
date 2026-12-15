@@ -116,7 +116,7 @@
             syncFiles();
         });
 
-        preview.addEventListener('click', (event) => {
+        preview.addEventListener('click', async (event) => {
             const button = event.target.closest('button');
             if (!button) return;
             const index = Number.parseInt(button.dataset.index || button.dataset.newImagePrimary
@@ -127,9 +127,11 @@
             if (button.hasAttribute('data-new-image-primary')) {
                 primaryEntry = entry;
             } else if (button.hasAttribute('data-remove-new-image')) {
-                if (!window.confirm('Bỏ ảnh này khỏi danh sách tải lên?')) return;
+                if (!(await window.AppConfirm.confirm('Bỏ ảnh này khỏi danh sách tải lên?'))) return;
+                const currentIndex = entries.indexOf(entry);
+                if (currentIndex < 0) return;
                 URL.revokeObjectURL(entry.url);
-                entries.splice(index, 1);
+                entries.splice(currentIndex, 1);
                 if (primaryEntry === entry) primaryEntry = hasExistingPrimary ? null : (entries[0] || null);
             } else if (button.hasAttribute('data-new-image-move')) {
                 const direction = button.dataset.newImageMove;

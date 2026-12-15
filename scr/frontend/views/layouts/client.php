@@ -19,9 +19,6 @@
             <img class="client-navbar__logo" src="<?= e(asset('/public/images/logo.svg')) ?>" alt="Nông Sản Sạch" width="36" height="36">
             <span>Nông Sản Sạch</span>
         </a>
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#clientNavigation" aria-controls="clientNavigation" aria-expanded="false" aria-label="Mở menu">
-            <span class="navbar-toggler-icon"></span>
-        </button>
         <?php
         $navUser = Auth::user();
         $navCart = (new CartService())->summary($navUser ? (int) $navUser['id'] : null);
@@ -56,6 +53,13 @@
             $navAccountCounts = array_map('intval', $navAccountCountQuery->fetch() ?: $navAccountCounts);
         }
         ?>
+        <a class="client-cart-quick-link d-lg-none" href="<?= e(url('/gio-hang')) ?>" aria-label="Mở giỏ hàng">
+            <svg class="client-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.2 11.1a2 2 0 0 0 2 1.6h8.5a2 2 0 0 0 1.9-1.4L22 8H6"></path><circle cx="10" cy="20" r="1"></circle><circle cx="18" cy="20" r="1"></circle></svg>
+            <span class="badge rounded-pill bg-warning text-dark" data-mini-cart-count><?= $navCartCount ?></span>
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#clientNavigation" aria-controls="clientNavigation" aria-expanded="false" aria-label="Mở menu">
+            <span class="navbar-toggler-icon"></span>
+        </button>
         <div class="collapse navbar-collapse client-navigation" id="clientNavigation">
             <div class="navbar-nav ms-auto align-items-lg-center">
                 <a class="nav-link" href="<?= e(url('/')) ?>">Trang chủ</a>
@@ -200,8 +204,27 @@
     </div>
 </nav>
 <?php if ($mailLink = flash('mail_link')): ?>
-    <div class="container pt-3"><div class="alert alert-info mb-0">Liên kết email thử nghiệm (debug): <a href="<?= e($mailLink) ?>">Mở liên kết</a></div></div>
+    <div hidden data-app-flash-toast data-toast-type="info"
+         data-toast-action-label="Mở liên kết" data-toast-action-url="<?= e($mailLink) ?>">Liên kết email thử nghiệm (debug)</div>
 <?php endif; ?>
+<?php
+$layoutToastValues = [
+    ['type' => 'success', 'message' => $success ?? flash('success')],
+    ['type' => 'error', 'message' => $error ?? flash('error')],
+    ['type' => 'warning', 'message' => $warning ?? flash('warning')],
+    ['type' => 'info', 'message' => $info ?? flash('info')],
+    ['type' => 'success', 'message' => flash('success_secondary')],
+];
+foreach ($layoutToastValues as $layoutToastValue):
+    $layoutToastType = $layoutToastValue['type'];
+    $layoutToastMessage = $layoutToastValue['message'];
+    if (is_scalar($layoutToastMessage) && trim((string) $layoutToastMessage) !== ''):
+?>
+    <div hidden data-app-flash-toast data-toast-type="<?= e($layoutToastType) ?>"><?= e((string) $layoutToastMessage) ?></div>
+<?php
+    endif;
+endforeach;
+?>
 <?php
 $footerSlugs = StaticPageService::publishedSlugs();
 $footerPageQuery = Database::connection()->prepare(
@@ -209,6 +232,25 @@ $footerPageQuery = Database::connection()->prepare(
 );
 $footerPageQuery->execute($footerSlugs);
 $footerPages = $footerPageQuery->fetchAll();
+$footerSettingsQuery = Database::connection()->query(
+    "SELECT setting_key, setting_value FROM settings
+     WHERE setting_key IN ('store_contact_address', 'store_contact_phone',
+                           'store_social_facebook', 'store_social_instagram',
+                           'store_social_tiktok')"
+);
+$footerSettings = $footerSettingsQuery->fetchAll(PDO::FETCH_KEY_PAIR);
+$footerSocialLinks = [];
+foreach (['Facebook' => 'store_social_facebook', 'Instagram' => 'store_social_instagram', 'TikTok' => 'store_social_tiktok'] as $label => $settingKey) {
+    $socialUrl = trim((string) ($footerSettings[$settingKey] ?? ''));
+    $socialParts = $socialUrl === '' ? false : parse_url($socialUrl);
+    if (filter_var($socialUrl, FILTER_VALIDATE_URL) !== false
+        && is_array($socialParts)
+        && strtolower((string) ($socialParts['scheme'] ?? '')) === 'https') {
+        $footerSocialLinks[$label] = $socialUrl;
+    }
+}
+$footerPhone = trim((string) ($footerSettings['store_contact_phone'] ?? ''));
+$footerPhoneLink = preg_replace('/[^0-9+]/', '', $footerPhone);
 ?>
 <main class="container py-5 client-main">
     <?= $content ?? '' ?>
@@ -234,24 +276,30 @@ $footerPages = $footerPageQuery->fetchAll();
                 <?php foreach ($footerPages as $footerPage): ?><li><a href="<?= e(url('/' . $footerPage['slug'])) ?>"><?= e($footerPage['title']) ?></a></li><?php endforeach; ?>
             </ul></div>
             <div class="col-12 col-sm-6 col-lg-3"><h2>Liên hệ</h2><ul>
+                <?php if ($footerPhone !== '' && $footerPhoneLink !== ''): ?><li><a href="tel:<?= e($footerPhoneLink) ?>">Hotline: <?= e($footerPhone) ?></a></li><?php endif; ?>
+                <?php if (trim((string) ($footerSettings['store_contact_address'] ?? '')) !== ''): ?><li><?= e($footerSettings['store_contact_address']) ?></li><?php endif; ?>
                 <li><a href="<?= e(url('/lien-he')) ?>">Gửi liên hệ</a></li>
                 <li><a href="<?= e(url('/truy-xuat')) ?>">Tra cứu nguồn gốc</a></li>
+                <?php foreach ($footerSocialLinks as $label => $socialUrl): ?><li><a href="<?= e($socialUrl) ?>" target="_blank" rel="noopener noreferrer"><?= e($label) ?></a></li><?php endforeach; ?>
             </ul></div>
         </div>
         <div class="client-footer__copyright">© <?= date('Y') ?> Nông Sản Sạch</div>
     </div>
 </footer>
 <script src="<?= e(asset('/js/vendor/bootstrap.bundle.min.js')) ?>"></script>
-<script src="<?= e(asset('/js/ui.js')) ?>"></script>
-<script src="<?= e(asset('/js/cart.js')) ?>"></script>
-<script src="<?= e(asset('/js/flash-sale.js')) ?>"></script>
+<script src="<?= e(asset('/js/toast.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/toast.js')) ?>"></script>
+<script src="<?= e(asset('/js/ui.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/ui.js')) ?>"></script>
+<script src="<?= e(asset('/js/cart.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/cart.js')) ?>"></script>
+<script src="<?= e(asset('/js/flash-sale.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/flash-sale.js')) ?>"></script>
 <script src="<?= e(asset('/js/home-banners.js')) ?>"></script>
 <script src="<?= e(asset('/js/customer-engagement.js')) ?>"></script>
 <?php if ($navUser): ?><script src="<?= e(asset('/js/notifications.js')) ?>"></script><?php endif; ?>
 <?php if (!empty($loadFaqSearch)): ?><script src="<?= e(asset('/js/faq-search.js')) ?>" defer></script><?php endif; ?>
 <?php if (!empty($loadVoucherWallet)): ?><script src="<?= e(asset('/js/voucher-wallet.js')) ?>"></script><?php endif; ?>
 <?php if (!empty($loadProductSearch)): ?><script src="<?= e(asset('/js/product-search.js')) ?>" defer></script><?php endif; ?>
+<?php if (!empty($loadCatalog)): ?><script src="<?= e(asset('/js/catalog.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/catalog.js')) ?>" defer></script><?php endif; ?>
 <?php if (!empty($loadVerificationOtp)): ?><script src="<?= e(asset('/js/verification-otp.js')) ?>" defer></script><?php endif; ?>
+<?php if (!empty($loadAuthForms)): ?><script src="<?= e(asset('/js/auth-forms.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/auth-forms.js')) ?>" defer></script><?php endif; ?>
 <?php if ($navUser): ?><?= (new TawkChatService())->embedScript() ?><?php endif; ?>
 </body>
 </html>

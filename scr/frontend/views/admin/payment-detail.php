@@ -40,7 +40,7 @@
     </div>
 <?php endif; ?>
 <?php if ($canManage && $payment['method'] === 'vnpay' && $payment['status'] === 'pending' && $payment['payment_status'] === 'pending'): ?>
-    <form class="card mt-3" method="post" action="<?= e(url('/admin/payments/' . $payment['id'] . '/reconcile-vnpay')) ?>" onsubmit="return confirm('Chỉ xác nhận nếu đã kiểm tra giao dịch thành công trên VNPay sandbox/cổng thanh toán.')">
+    <form class="card mt-3" method="post" action="<?= e(url('/admin/payments/' . $payment['id'] . '/reconcile-vnpay')) ?>" data-confirm="Chỉ xác nhận nếu đã kiểm tra giao dịch thành công trên VNPay sandbox/cổng thanh toán.">
         <?= csrf_field() ?><div class="card-body">
             <h2 class="h5">Đối soát thủ công VNPay</h2>
             <p class="text-muted">Chỉ dùng khi VNPay đã báo thanh toán thành công nhưng hệ thống chưa ghi nhận. Thao tác sẽ xác nhận đơn và trừ kho.</p>
@@ -63,7 +63,7 @@
     </form>
 <?php endif; ?>
 <?php if ($canManage && $payment['status'] === 'paid' && !in_array($payment['order_status'], ['refunded', 'delivery_failed'], true)): ?>
-    <form class="card mt-3" method="post" action="<?= e(url('/admin/payments/' . $payment['id'] . '/refund')) ?>" onsubmit="return confirm('Ghi nhận hoàn tiền thủ công và hoàn lại kho?')">
+    <form class="card mt-3" method="post" action="<?= e(url('/admin/payments/' . $payment['id'] . '/refund')) ?>" data-confirm="Ghi nhận hoàn tiền thủ công và hoàn lại kho?">
         <?= csrf_field() ?><div class="card-body">
             <h2 class="h5">Hoàn tiền thủ công</h2>
             <label class="form-label" for="refundReason">Lý do</label>

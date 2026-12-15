@@ -4,6 +4,7 @@ $router->get('/', [HomeController::class, 'index']);
 $router->get('/voucher-cua-toi', [CustomerVoucherController::class, 'wallet'], ['auth']);
 $router->get('/kho-voucher', [CustomerVoucherController::class, 'shop']);
 $router->post('/kho-voucher/{id}/luu', [CustomerVoucherController::class, 'claim'], ['csrf']);
+$router->post('/nhan-uu-dai', [CustomerVoucherController::class, 'subscribeNewsletter'], ['csrf']);
 $router->get('/tim-kiem', [StorefrontController::class, 'search']);
 $router->get('/san-pham', [StorefrontController::class, 'shop']);
 $router->get('/san-pham/goi-y', [StorefrontController::class, 'suggestions']);

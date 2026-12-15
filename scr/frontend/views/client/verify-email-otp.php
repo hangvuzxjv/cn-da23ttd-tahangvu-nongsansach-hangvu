@@ -8,9 +8,11 @@
                     Nhập mã gồm 6 chữ số đã gửi đến <strong><?= e($email) ?></strong>.
                     Mã có hiệu lực trong 10 phút.
                 </p>
-                <?php if (!empty($success)): ?><div class="alert alert-success"><?= e($success) ?></div><?php endif; ?>
-                <?php if (!empty($error)): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endif; ?>
-                <?php foreach ($errors as $message): ?><div class="alert alert-danger"><?= e($message) ?></div><?php endforeach; ?>
+                <?php foreach ($errors as $message): ?>
+                    <?php if (is_scalar($message) && trim((string) $message) !== ''): ?>
+                        <div hidden data-app-flash-toast data-toast-type="error"><?= e((string) $message) ?></div>
+                    <?php endif; ?>
+                <?php endforeach; ?>
                 <form method="post" action="<?= e(url('/verify-email-otp')) ?>" novalidate>
                     <?= csrf_field() ?>
                     <div class="mb-3">

@@ -19,17 +19,29 @@ final class AuthController extends Controller
         $this->view('client/login', [
             'title' => 'Đăng nhập',
             'errors' => form_errors(),
+            'success' => flash('success'),
+            'error' => flash('error'),
             'mailLink' => flash('mail_link'),
+            'loadAuthForms' => true,
         ]);
     }
 
     public function showRegister(): void
     {
         $referralCode = $_GET['ref'] ?? '';
+        $welcomeVoucherQuery = Database::connection()->query(
+            "SELECT 1 FROM vouchers
+             WHERE audience = 'targeted' AND auto_rule = 'welcome' AND status = 'active'
+               AND starts_at <= CURRENT_TIMESTAMP AND ends_at >= CURRENT_TIMESTAMP
+               AND (usage_limit IS NULL OR used_count < usage_limit)
+             LIMIT 1"
+        );
         $this->view('client/register', [
             'title' => 'Tạo tài khoản',
             'errors' => form_errors(),
             'referralCode' => is_string($referralCode) ? strtoupper(trim($referralCode)) : '',
+            'hasWelcomeVoucher' => $welcomeVoucherQuery->fetchColumn() !== false,
+            'loadAuthForms' => true,
         ]);
     }
 
@@ -73,6 +85,7 @@ final class AuthController extends Controller
             'email' => strtolower(trim((string) ($_POST['email'] ?? ''))),
             'phone' => trim((string) ($_POST['phone'] ?? '')),
             'referral_code' => strtoupper(trim((string) ($_POST['referral_code'] ?? ''))),
+            'terms_accepted' => ($_POST['terms_accepted'] ?? '') === '1' ? '1' : '',
         ];
         $password = (string) ($_POST['password'] ?? '');
         $confirmation = (string) ($_POST['password_confirmation'] ?? '');
@@ -135,11 +148,11 @@ final class AuthController extends Controller
             (string) $otp['code']
         );
         if (!$verificationMail['accepted']) {
-            flash('error', 'Chưa thể gửi mã xác minh. Vui lòng thử gửi lại sau.');
+            flash('error', 'Tài khoản đã tạo nhưng chưa thể gửi mã xác minh. Vui lòng thử gửi lại sau.');
         } elseif (!$verificationMail['delivered']) {
-            flash('success', 'Tài khoản đã tạo. Mã xác minh đang được chuyển đến hộp thư Gmail của bạn.');
+            flash('success', 'Mã xác minh đang được chuyển đến Gmail của bạn.');
         } else {
-            flash('success', 'Tài khoản đã tạo. Mã xác minh đã được gửi đến hộp thư Gmail của bạn.');
+            flash('success', 'Mã xác minh đã gửi đến Gmail của bạn.');
         }
         redirect('/verify-email-otp');
     }
@@ -192,6 +205,7 @@ final class AuthController extends Controller
         Auth::login($user);
         (new CartService())->mergeSessionCart((int) $user['id']);
         AuditLog::record((int) $user['id'], 'login', 'user', (int) $user['id']);
+        flash('success', 'Chào mừng trở lại, ' . $user['name'] . '.');
         $intended = $this->takeIntendedUrl();
         redirect($intended ?? (($user['role'] === 'customer') ? '/' : '/admin'));
     }
@@ -203,6 +217,7 @@ final class AuthController extends Controller
             AuditLog::record((int) $user['id'], 'logout', 'user', (int) $user['id']);
         }
         Auth::logout();
+        flash('info', 'Bạn đã đăng xuất.');
         redirect('/');
     }
 
@@ -443,13 +458,22 @@ final class AuthController extends Controller
                 flash('error', 'Tài khoản hiện không thể đăng nhập.');
                 redirect('/login');
             }
+            $welcomeVoucherGranted = false;
             if ($user['role'] === 'customer') {
-                (new VoucherWalletService())->grantWelcomeSafely($userId);
+                $welcomeVoucherGranted = (new VoucherWalletService())->grantWelcomeSafely($userId);
             }
             Auth::login($user);
             (new CartService())->mergeSessionCart($userId);
             AuditLog::record($userId, 'email_verified_otp', 'user', $userId);
-            flash('success', 'Email đã được xác minh. Tài khoản của bạn đã sẵn sàng.');
+            flash(
+                'success',
+                $user['role'] === 'customer'
+                    ? 'Đăng ký thành công, chào mừng ' . $user['name'] . '.'
+                    : 'Email đã được xác minh. Chào mừng trở lại, ' . $user['name'] . '.'
+            );
+            if ($welcomeVoucherGranted) {
+                flash('success_secondary', 'Bạn nhận được voucher chào mừng.');
+            }
             redirect($this->takeIntendedUrl() ?? ($user['role'] === 'customer' ? '/' : '/admin'));
         }
 
@@ -555,6 +579,9 @@ final class AuthController extends Controller
         if ($input['name'] === '' || mb_strlen($input['name'], 'UTF-8') > 150) {
             $errors['name'] = 'Họ tên là bắt buộc và không vượt quá 150 ký tự.';
         }
+        if (($input['terms_accepted'] ?? '') !== '1') {
+            $errors['terms_accepted'] = 'Vui lòng đồng ý với điều khoản để tạo tài khoản.';
+        }
         if (!filter_var($input['email'], FILTER_VALIDATE_EMAIL) || strlen($input['email']) > 190) {
             $errors['email'] = 'Vui lòng nhập địa chỉ Gmail hợp lệ.';
         } elseif (!str_ends_with($input['email'], '@gmail.com')) {
@@ -592,6 +619,15 @@ final class AuthController extends Controller
 
     private function failValidation(string $path, array $input, array $errors): never
     {
+        if ($path === '/register') {
+            $message = reset($errors);
+            flash(
+                'error',
+                is_string($message) && $message !== ''
+                    ? $message
+                    : 'Không thể tạo tài khoản. Vui lòng kiểm tra thông tin.'
+            );
+        }
         remember_form_data($input);
         flash('validation_errors', $errors);
         redirect($path);

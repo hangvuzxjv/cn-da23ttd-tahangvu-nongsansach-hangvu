@@ -20,7 +20,6 @@ $statusNames = [
 </div>
 <?php if (!empty($error)): ?><div class="alert alert-danger"><?= e($error) ?></div><?php endif; ?>
 <?php if ($campaign !== null || $isNew): ?>
-    <div id="flash-sale-message" class="alert d-none" role="alert"></div>
     <div class="card mb-4">
         <div class="card-header fw-semibold">Thông tin chương trình</div>
         <div class="card-body">
@@ -134,14 +133,11 @@ $statusNames = [
 (() => {
     const form = document.getElementById('flash-sale-form');
     if (!form) return;
-    const message = document.getElementById('flash-sale-message');
     const itemList = document.getElementById('flash-sale-items');
     const resultList = document.getElementById('product-search-results');
     const csrf = form.querySelector('[name="_token"]').value;
-    const showMessage = (text, success = false) => {
-        message.textContent = text;
-        message.className = `alert ${success ? 'alert-success' : 'alert-danger'}`;
-        message.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const showMessage = (text, success = false, persistOnReload = false) => {
+        window.AppToast.show(text, success ? 'success' : 'error', { persistOnReload: persistOnReload && success });
     };
     const request = async (url, options = {}) => {
         const response = await fetch(url, {
@@ -210,7 +206,7 @@ $statusNames = [
                 headers: { 'X-CSRF-Token': csrf },
                 body: new FormData(form)
             });
-            showMessage(payload.message, true);
+            showMessage(payload.message, true, true);
             window.location.assign(payload.data.url);
         } catch (error) {
             showMessage(error.message);
@@ -219,14 +215,13 @@ $statusNames = [
     document.querySelectorAll('.flash-sale-action-form').forEach(actionForm => {
         actionForm.addEventListener('submit', async event => {
             event.preventDefault();
-            if (!window.confirm(actionForm.dataset.confirm)) return;
             try {
                 const payload = await request(actionForm.action, {
                     method: 'POST',
                     headers: { 'X-CSRF-Token': csrf },
                     body: new FormData(actionForm)
                 });
-                showMessage(payload.message, true);
+                showMessage(payload.message, true, true);
                 if (actionForm.action.endsWith('/delete')) window.location.assign(`<?= e(url('/admin/flash-sales')) ?>`);
                 else window.location.reload();
             } catch (error) {

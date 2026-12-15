@@ -55,7 +55,7 @@
                             <?= csrf_field() ?>
                             <button class="btn btn-sm btn-outline-secondary" type="submit"><?= (int) $item['is_active'] === 1 ? 'Ẩn' : 'Hiện' ?></button>
                         </form>
-                        <form method="post" action="<?= e(url('/admin/content/faqs/' . (int) $item['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa câu hỏi này?');">
+                        <form method="post" action="<?= e(url('/admin/content/faqs/' . (int) $item['id'] . '/delete')) ?>" data-confirm="Xóa câu hỏi này?">
                             <?= csrf_field() ?>
                             <button class="btn btn-sm btn-outline-danger" type="submit">Xóa</button>
                         </form>

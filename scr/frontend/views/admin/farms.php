@@ -50,7 +50,7 @@
             <label class="form-label">Trạng thái</label><select class="form-select mb-2" name="status"><option value="active" <?= $farm['status'] === 'active' ? 'selected' : '' ?>>Đang hoạt động</option><option value="inactive" <?= $farm['status'] === 'inactive' ? 'selected' : '' ?>>Ngừng hoạt động</option></select>
             <button class="btn btn-sm btn-success">Lưu</button>
         </form></details>
-        <form class="mt-2" method="post" action="<?= e(url('/admin/farms/' . $farm['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa nông trại? Sẽ bị chặn nếu còn sản phẩm hoặc lô liên kết.')"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa</button></form></td>
+        <form class="mt-2" method="post" action="<?= e(url('/admin/farms/' . $farm['id'] . '/delete')) ?>" data-confirm="Xóa nông trại? Sẽ bị chặn nếu còn sản phẩm hoặc lô liên kết."><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa</button></form></td>
     </tr><?php endforeach; ?></tbody>
 </table></div>
 <?php include FRONTEND_PATH . '/views/admin/_pagination.php'; ?>

@@ -22,7 +22,7 @@
             <td><?= e($product['sku']) ?></td><td><?= e($product['category_name']) ?><div class="small text-secondary"><?= e($product['region_name']) ?></div></td>
             <td><?php if ($product['sale_price'] !== null): ?><del class="text-secondary"><?= number_format((float) $product['price'], 0, ',', '.') ?></del><br><strong class="text-danger"><?= number_format((float) $product['sale_price'], 0, ',', '.') ?></strong><?php else: ?><?= number_format((float) $product['price'], 0, ',', '.') ?><?php endif; ?></td>
             <td><?= (int) $product['total_stock'] ?></td><td><?= e(['draft' => 'Nháp', 'active' => 'Đang bán', 'inactive' => 'Ngừng bán'][$product['status']] ?? $product['status']) ?></td>
-            <td><?php if ($canManage): ?><a class="btn btn-sm btn-outline-primary" href="<?= e(url('/admin/products/' . $product['id'] . '/edit')) ?>">Sửa</a><form class="d-inline" method="post" action="<?= e(url('/admin/products/' . $product['id'] . '/delete')) ?>" onsubmit="return confirm('Ẩn sản phẩm khỏi cửa hàng?')"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Ẩn</button></form><?php endif; ?></td>
+            <td><?php if ($canManage): ?><a class="btn btn-sm btn-outline-primary" href="<?= e(url('/admin/products/' . $product['id'] . '/edit')) ?>">Sửa</a><form class="d-inline" method="post" action="<?= e(url('/admin/products/' . $product['id'] . '/delete')) ?>" data-confirm="Ẩn sản phẩm khỏi cửa hàng?"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger" type="submit">Ẩn</button></form><?php endif; ?></td>
         </tr>
     <?php endforeach; ?><?php if (!$products): ?><tr><td colspan="7" class="text-center p-4">Không tìm thấy sản phẩm.</td></tr><?php endif; ?></tbody>
 </table></div>

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900">
+<defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#dff2cf"/><stop offset="1" stop-color="#f7efc7"/></linearGradient>
+  <linearGradient id="hills" x2="0" y2="1"><stop stop-color="#82bc68"/><stop offset="1" stop-color="#347b49"/></linearGradient>
+</defs>
+<rect width="1600" height="900" fill="url(#sky)"/>
+<circle cx="1330" cy="145" r="70" fill="#f2c657"/>
+<path d="M0 470q230-110 470 0t510-10 620 0v440H0Z" fill="#a6cb75"/>
+<path d="M0 630q270-125 540-5t510-10 550-5v290H0Z" fill="url(#hills)"/>
+<path d="M820 900q120-275 250-360m-75 360q120-315 260-410m-90 410q125-255 260-330" fill="none" stroke="#d7e993" stroke-width="20"/>
+<g fill="#3a804b">
+  <path d="M1045 510V295h18v215Z"/><circle cx="1055" cy="280" r="83"/><circle cx="995" cy="310" r="58"/><circle cx="1115" cy="320" r="58"/>
+  <path d="M1370 540V375h18v165Z"/><circle cx="1380" cy="360" r="68"/><circle cx="1330" cy="385" r="48"/><circle cx="1430" cy="395" r="48"/>
+</g>
+<g fill="#eda146"><circle cx="1035" cy="275" r="15"/><circle cx="1095" cy="310" r="14"/><circle cx="1380" cy="360" r="14"/></g>
+<g transform="translate(1120 510)">
+  <path d="M0 145h350l-20 190H20Z" fill="#c7834b"/>
+  <path d="M0 145q70-100 170-60 80-78 170 60" fill="#e7b77b"/>
+  <path d="M35 165h280v35H35Z" fill="#aa683f"/>
+  <path d="M70 145q-12-115 65-116 75 28 40 116Z" fill="#6ba852"/>
+  <circle cx="112" cy="119" r="38" fill="#ed9341"/><circle cx="218" cy="124" r="42" fill="#e85e4d"/>
+  <path d="M252 142q25-74 70-35 10 46-42 62Z" fill="#efcb55"/>
+</g>
+<g transform="translate(1320 205) rotate(-8)">
+  <path d="M0 0h240v200l-30 20 30 20v200H0V240l30-20L0 200Z" fill="#f3c953" stroke="#377c49" stroke-width="12"/>
+  <path d="M52 110q68-78 136 0-68 100-136 0Z" fill="#fff6d8"/>
+  <path d="M70 110h100" stroke="#77a953" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="25" cy="220" r="10" fill="#e7efcf"/><circle cx="215" cy="220" r="10" fill="#e7efcf"/>
+</g>
+<g fill="#e8efb9"><circle cx="900" cy="240" r="10"/><circle cx="1190" cy="180" r="12"/><path d="m890 365 13 27 30 4-22 20 6 30-27-15-27 15 6-30-22-20 30-4Z"/></g>
+</svg>

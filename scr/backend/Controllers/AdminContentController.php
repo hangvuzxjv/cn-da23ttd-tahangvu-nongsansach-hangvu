@@ -54,7 +54,7 @@ final class AdminContentController extends Controller
         $status = (string) ($_POST['status'] ?? 'inactive');
         if (mb_strlen($title, 'UTF-8') < 2 || mb_strlen($title, 'UTF-8') > 180
             || mb_strlen($description, 'UTF-8') > 300 || mb_strlen($buttonLabel, 'UTF-8') > 80
-            || mb_strlen($linkUrl, 'UTF-8') > 500 || !is_int($sortOrder)
+            || mb_strlen($linkUrl, 'UTF-8') > 500 || !is_safe_banner_link($linkUrl) || !is_int($sortOrder)
             || !in_array($status, ['active', 'inactive'], true)) {
             flash('error', 'Thông tin banner chưa hợp lệ.');
             redirect('/admin/content/banners' . ($bannerId ? '/' . $bannerId . '/edit' : ''));
@@ -316,6 +316,9 @@ final class AdminContentController extends Controller
             'store_contact_phone',
             'store_contact_email',
             'store_business_hours',
+            'store_social_facebook',
+            'store_social_instagram',
+            'store_social_tiktok',
         ];
         $settingsQuery = $database->prepare(
             'SELECT setting_key, setting_value FROM settings WHERE setting_key IN ('
@@ -339,6 +342,9 @@ final class AdminContentController extends Controller
                 'phone' => $settings['store_contact_phone'] ?? '',
                 'email' => $settings['store_contact_email'] ?? '',
                 'business_hours' => $settings['store_business_hours'] ?? '',
+                'facebook' => $settings['store_social_facebook'] ?? '',
+                'instagram' => $settings['store_social_instagram'] ?? '',
+                'tiktok' => $settings['store_social_tiktok'] ?? '',
             ],
             'tawkConfiguration' => (new TawkChatService($database))->configuration(),
             'success' => flash('success'),
@@ -355,7 +361,10 @@ final class AdminContentController extends Controller
                 'pages' => 1,
                 'total' => 0,
                 'notificationEmail' => '',
-                'storeContact' => ['address' => '', 'phone' => '', 'email' => '', 'business_hours' => ''],
+                'storeContact' => [
+                    'address' => '', 'phone' => '', 'email' => '', 'business_hours' => '',
+                    'facebook' => '', 'instagram' => '', 'tiktok' => '',
+                ],
                 'tawkConfiguration' => ['enabled' => false, 'property_id' => '', 'widget_id' => ''],
                 'success' => flash('success'),
                 'error' => 'Không thể tải danh sách liên hệ lúc này. Vui lòng thử lại sau.',
@@ -413,6 +422,9 @@ final class AdminContentController extends Controller
             'phone' => ['store_contact_phone', 30, 'Số điện thoại'],
             'email' => ['store_contact_email', 190, 'Email'],
             'business_hours' => ['store_business_hours', 180, 'Giờ làm việc'],
+            'facebook' => ['store_social_facebook', 500, 'Liên kết Facebook'],
+            'instagram' => ['store_social_instagram', 500, 'Liên kết Instagram'],
+            'tiktok' => ['store_social_tiktok', 500, 'Liên kết TikTok'],
         ];
         $values = [];
         foreach ($fields as $input => [$key, $maximum, $label]) {
@@ -433,6 +445,18 @@ final class AdminContentController extends Controller
             flash('error', 'Email cửa hàng không hợp lệ.');
             redirect('/admin/contacts');
         }
+        foreach (['store_social_facebook', 'store_social_instagram', 'store_social_tiktok'] as $socialKey) {
+            if ($values[$socialKey] === '') {
+                continue;
+            }
+            $parts = parse_url($values[$socialKey]);
+            if (filter_var($values[$socialKey], FILTER_VALIDATE_URL) === false
+                || !is_array($parts)
+                || strtolower((string) ($parts['scheme'] ?? '')) !== 'https') {
+                flash('error', 'Liên kết mạng xã hội phải là URL HTTPS hợp lệ.');
+                redirect('/admin/contacts');
+            }
+        }
 
         $database = Database::connection();
         $database->beginTransaction();
@@ -447,6 +471,9 @@ final class AdminContentController extends Controller
                 'store_contact_phone' => 'Số điện thoại hiển thị trên trang liên hệ',
                 'store_contact_email' => 'Email hiển thị trên trang liên hệ',
                 'store_business_hours' => 'Giờ làm việc hiển thị trên trang liên hệ',
+                'store_social_facebook' => 'Liên kết Facebook ở chân trang',
+                'store_social_instagram' => 'Liên kết Instagram ở chân trang',
+                'store_social_tiktok' => 'Liên kết TikTok ở chân trang',
             ];
             foreach ($values as $key => $value) {
                 $save->execute([

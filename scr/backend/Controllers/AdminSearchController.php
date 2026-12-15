@@ -146,7 +146,7 @@ final class AdminSearchController extends Controller
                     _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                     _utf8mb4'd' COLLATE utf8mb4_unicode_ci
                 ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                COLLATE utf8mb4_unicode_ci LIKE :$parameter COLLATE utf8mb4_unicode_ci ESCAPE '='";
+                COLLATE utf8mb4_unicode_ci LIKE CONVERT(:$parameter USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='";
     }
 
     private function likeValue(string $query): string

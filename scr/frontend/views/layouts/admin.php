@@ -82,21 +82,43 @@ $adminAvatarInitial = $adminHeaderName !== '' ? mb_strtoupper(mb_substr($adminHe
         </div>
     </div>
 </header>
+<?php
+$layoutToastValues = [
+    ['type' => 'success', 'message' => $success ?? flash('success')],
+    ['type' => 'error', 'message' => $error ?? flash('error')],
+    ['type' => 'warning', 'message' => $warning ?? flash('warning')],
+    ['type' => 'info', 'message' => $info ?? flash('info')],
+    ['type' => 'success', 'message' => flash('success_secondary')],
+];
+foreach ($layoutToastValues as $layoutToastValue):
+    $layoutToastType = $layoutToastValue['type'];
+    $layoutToastMessage = $layoutToastValue['message'];
+    if (is_scalar($layoutToastMessage) && trim((string) $layoutToastMessage) !== ''):
+?>
+    <div hidden data-app-flash-toast data-toast-type="<?= e($layoutToastType) ?>"><?= e((string) $layoutToastMessage) ?></div>
+<?php
+    endif;
+endforeach;
+?>
 <div class="container-fluid py-4 admin-shell">
     <aside class="admin-sidebar">
         <nav class="collapse admin-navigation" id="adminNavigation" aria-label="Menu quản trị">
             <?php foreach (AdminNavigation::groups() as $group): ?>
-                <section class="admin-navigation__group">
-                    <h2><?= e($group['label']) ?></h2>
+                <details class="admin-navigation__group" id="<?= e('admin-nav-group-' . $group['id']) ?>" data-admin-nav-group="<?= e($group['id']) ?>"<?= $group['active'] ? ' open' : '' ?>>
+                    <summary class="admin-navigation__group-toggle">
+                        <?= AdminNavigation::iconSvg($group['icon']) ?>
+                        <span><?= e($group['label']) ?></span>
+                    </summary>
                     <div class="nav nav-pills flex-column">
                         <?php foreach ($group['items'] as $item): ?>
                             <a class="nav-link<?= $item['active'] ? ' active' : '' ?>" href="<?= e(url($item['url'])) ?>"<?= $item['active'] ? ' aria-current="page"' : '' ?>>
+                                <?= AdminNavigation::iconSvg($item['icon']) ?>
                                 <span><?= e($item['label']) ?></span>
                                 <?php if (isset($item['badge'])): ?><span class="badge rounded-pill bg-danger ms-auto"><?= (int) $item['badge'] ?></span><?php endif; ?>
                             </a>
                         <?php endforeach; ?>
                     </div>
-                </section>
+                </details>
             <?php endforeach; ?>
         </nav>
     </aside>
@@ -107,6 +129,7 @@ $adminAvatarInitial = $adminHeaderName !== '' ? mb_strtoupper(mb_substr($adminHe
     </main>
 </div>
 <script src="<?= e(asset('/js/vendor/bootstrap.bundle.min.js')) ?>"></script>
+<script src="<?= e(asset('/js/toast.js') . '?v=' . (string) filemtime(ROOT_PATH . '/js/toast.js')) ?>"></script>
 <script src="<?= e(asset('/js/admin-header.js')) ?>"></script>
 <script src="<?= e(asset('/js/admin-search.js')) ?>"></script>
 <script src="<?= e(asset('/js/notifications.js')) ?>"></script>

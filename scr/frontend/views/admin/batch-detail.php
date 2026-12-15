@@ -12,7 +12,7 @@ $unitLabel = ProductUnitFormatter::shortLabel(
     <div><h1 class="h2 mb-1">Lô <span class="small text-secondary" title="Lô là một đợt hàng nhập có mã riêng để truy xuất." aria-label="Giải thích về lô" tabindex="0">?</span> <code><?= e($batch['batch_code']) ?></code></h1><p class="text-secondary mb-0"><?= e($batch['product_name']) ?> · <?= e($unitLabel) ?> · <?= e($batch['farm_name']) ?></p></div>
     <div><a class="btn btn-outline-secondary" href="<?= e(url('/admin/batches')) ?>">Danh sách lô</a><a class="btn btn-outline-primary" href="<?= e(url('/qr/' . $batch['batch_code'])) ?>" download="<?= e($batch['batch_code']) ?>.svg">Tải QR SVG</a></div>
 </div>
-<form class="mb-4" method="post" action="<?= e(url('/admin/batches/' . $batch['id'] . '/delete')) ?>" onsubmit="return confirm('Chỉ xóa được lô chưa có sự kiện, lượt quét, nhập kho hoặc đơn hàng. Xóa lô này?')">
+<form class="mb-4" method="post" action="<?= e(url('/admin/batches/' . $batch['id'] . '/delete')) ?>" data-confirm="Chỉ xóa được lô chưa có sự kiện, lượt quét, nhập kho hoặc đơn hàng. Xóa lô này?">
     <?= csrf_field() ?><button class="btn btn-outline-danger btn-sm">Xóa lô chưa có lịch sử</button>
 </form>
 <?php if (!empty($success)): ?><div class="alert alert-success"><?= e($success) ?></div><?php endif; ?>
@@ -41,14 +41,14 @@ $unitLabel = ProductUnitFormatter::shortLabel(
             <label class="form-label mb-0">Kết quả kiểm định</label><select class="form-select" name="inspection_result"><?php foreach (InventoryLabels::inspectionResults() as $value => $label): ?><option value="<?= e($value) ?>" <?= $batch['inspection_result'] === $value ? 'selected' : '' ?>><?= e($label) ?></option><?php endforeach; ?></select>
             <label class="form-label mb-0">Ghi chú kiểm định</label><textarea class="form-control" name="inspection_notes" rows="2"><?= e($batch['inspection_notes']) ?></textarea>
             <label class="form-label mb-0">Lý do thu hồi (bắt buộc khi thu hồi)</label><textarea class="form-control" name="recall_reason" rows="2"><?= e($batch['recall_reason']) ?></textarea>
-            <div class="d-flex flex-wrap gap-2"><button class="btn btn-success" name="action" value="update">Lưu cập nhật</button><button class="btn btn-danger" name="action" value="recall" onclick="return confirm('Thu hồi lô này? Hãy kiểm tra lý do trước khi xác nhận.')">Thu hồi lô</button></div>
+            <div class="d-flex flex-wrap gap-2"><button class="btn btn-success" name="action" value="update">Lưu cập nhật</button><button class="btn btn-danger" name="action" value="recall" data-confirm="Thu hồi lô này? Hãy kiểm tra lý do trước khi xác nhận.">Thu hồi lô</button></div>
         </form>
     </div></section></div>
 </div>
 
 <section class="card mb-4"><div class="card-body">
     <div class="d-flex justify-content-between align-items-center gap-2"><h2 class="h4">Sự kiện truy xuất</h2>
-        <form method="post" action="<?= e(url('/admin/batches/' . $batch['id'] . '/events/quick')) ?>" onsubmit="return confirm('Chỉ dùng khi lô chưa có sự kiện. Tạo nhanh 6 sự kiện truy xuất?')"><?= csrf_field() ?><button class="btn btn-outline-success">Tạo nhanh 6 sự kiện truy xuất</button></form>
+        <form method="post" action="<?= e(url('/admin/batches/' . $batch['id'] . '/events/quick')) ?>" data-confirm="Chỉ dùng khi lô chưa có sự kiện. Tạo nhanh 6 sự kiện truy xuất?"><?= csrf_field() ?><button class="btn btn-outline-success">Tạo nhanh 6 sự kiện truy xuất</button></form>
     </div>
     <form method="post" enctype="multipart/form-data" action="<?= e(url('/admin/batches/' . $batch['id'] . '/events')) ?>" class="row g-2 border rounded p-3 mb-4">
         <?= csrf_field() ?><h3 class="h6">Thêm sự kiện</h3>
@@ -73,6 +73,6 @@ $unitLabel = ProductUnitFormatter::shortLabel(
             <div class="col-md-4"><label class="form-label">Ảnh mới (tối đa 8 MB)</label><input class="form-control" type="file" name="image" accept=".jpg,.jpeg,.png,.webp"><?php if ($event['image_url']): ?><a href="<?= e(asset($event['image_url'])) ?>" target="_blank" rel="noopener">Xem ảnh hiện tại</a><div class="form-check"><input class="form-check-input" type="checkbox" name="remove_image" value="1" id="removeEventImage<?= (int) $event['id'] ?>"><label class="form-check-label" for="removeEventImage<?= (int) $event['id'] ?>">Xóa ảnh hiện tại</label></div><?php endif; ?></div>
             <div class="col-12"><button class="btn btn-sm btn-success">Lưu bước</button></div>
         </form>
-        <form method="post" class="mt-2" action="<?= e(url('/admin/trace-events/' . $event['id'] . '/delete')) ?>" onsubmit="return confirm('Xóa sự kiện này?')"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa sự kiện</button></form>
+        <form method="post" class="mt-2" action="<?= e(url('/admin/trace-events/' . $event['id'] . '/delete')) ?>" data-confirm="Xóa sự kiện này?"><?= csrf_field() ?><button class="btn btn-sm btn-outline-danger">Xóa sự kiện</button></form>
     </details><?php endforeach; ?>
 </div></section>

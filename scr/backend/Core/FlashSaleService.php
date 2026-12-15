@@ -294,6 +294,7 @@ final class FlashSaleService
                     WHEN fs.starts_at <= " . self::LOCAL_NOW_SQL . " THEN 0
                     ELSE 1
                 END,
+                CASE WHEN fs.ends_at <= " . self::LOCAL_NOW_SQL . " THEN fs.ends_at END DESC,
                 fs.starts_at, fs.ends_at, fs.id, fsi.sort_order, fsi.id"
         );
         $statement->execute(['user_id' => $userId ?? 0]);
@@ -697,13 +698,13 @@ final class FlashSaleService
                        _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                        _utf8mb4'd' COLLATE utf8mb4_unicode_ci
                    ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                       COLLATE utf8mb4_unicode_ci LIKE :name_search COLLATE utf8mb4_unicode_ci ESCAPE '='
+                       COLLATE utf8mb4_unicode_ci LIKE CONVERT(:name_search USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='
                    OR REPLACE(REPLACE(
                        p.sku COLLATE utf8mb4_unicode_ci,
                        _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                        _utf8mb4'd' COLLATE utf8mb4_unicode_ci
                    ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                       COLLATE utf8mb4_unicode_ci LIKE :sku_search COLLATE utf8mb4_unicode_ci ESCAPE '='
+                       COLLATE utf8mb4_unicode_ci LIKE CONVERT(:sku_search USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='
                )
              ORDER BY p.name, p.id LIMIT 30"
         );

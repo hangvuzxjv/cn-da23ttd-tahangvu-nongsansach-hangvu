@@ -53,7 +53,7 @@
     </div>
     <div class="card-body">
         <p>Thao tác này sẽ thêm voucher vào ví của tất cả tài khoản khách hàng đang hoạt động. Khách đã có voucher sẽ được bỏ qua.</p>
-        <form method="post" action="<?= e(url('/admin/vouchers/' . $voucher['id'] . '/gift')) ?>" onsubmit="return confirm('Bạn chắc chắn muốn tặng voucher này cho toàn bộ khách đang hoạt động?')">
+        <form method="post" action="<?= e(url('/admin/vouchers/' . $voucher['id'] . '/gift')) ?>" data-confirm="Bạn chắc chắn muốn tặng voucher này cho toàn bộ khách đang hoạt động?">
             <?= csrf_field() ?>
             <input type="hidden" name="all_active" value="1">
             <div class="form-check mb-3">
@@ -81,7 +81,7 @@
     form.addEventListener('submit', (event) => {
         if (choices.filter((choice) => choice.checked).length > 100) {
             event.preventDefault();
-            window.alert('Mỗi lần chỉ có thể tặng tối đa 100 khách.');
+            window.AppToast.show('Mỗi lần chỉ có thể tặng tối đa 100 khách.', 'warning');
         }
     });
     update();

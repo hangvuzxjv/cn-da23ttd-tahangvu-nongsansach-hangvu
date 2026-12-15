@@ -372,12 +372,14 @@ final class NotificationService
 
     public function notifyVoucherGranted(int $userId, array $voucher): void
     {
-        $discount = $voucher['discount_type'] === 'percent'
-            ? 'giảm ' . number_format((float) $voucher['discount_value'], 0, ',', '.') . '%'
+        $discount = match ($voucher['discount_type']) {
+            'shipping' => 'miễn phí vận chuyển',
+            'percent' => 'giảm ' . number_format((float) $voucher['discount_value'], 0, ',', '.') . '%'
                 . ($voucher['maximum_discount'] === null
                     ? ''
-                    : ' tối đa ' . number_format((float) $voucher['maximum_discount'], 0, ',', '.') . ' đ')
-            : 'giảm ' . number_format((float) $voucher['discount_value'], 0, ',', '.') . ' đ';
+                    : ' tối đa ' . number_format((float) $voucher['maximum_discount'], 0, ',', '.') . ' đ'),
+            default => 'giảm ' . number_format((float) $voucher['discount_value'], 0, ',', '.') . ' đ',
+        };
         $expiry = $voucher['expires_at'] ?? $voucher['ends_at'];
         $expiryDate = date('d/m/Y', strtotime((string) $expiry));
         $message = 'Bạn nhận được voucher ' . $voucher['code'] . ': ' . $discount

@@ -70,18 +70,35 @@
             <?php endif; ?>
             <?php if ($order['customer_note']): ?><p class="small text-secondary mt-3">Ghi chú: <?= e($order['customer_note']) ?></p><?php endif; ?>
         </div></div>
-        <div class="d-flex gap-2">
-            <?php if ($order['status'] === 'shipping'): ?>
-                <form method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/da-nhan-hang')) ?>" data-confirm="Xác nhận bạn đã nhận được đơn hàng này?"><?= csrf_field() ?><button class="btn btn-success" type="submit">Đã nhận hàng</button></form>
-                <a class="btn btn-outline-warning" href="<?= e(url('/lien-he')) ?>">Liên hệ về giao hàng</a>
-            <?php else: ?>
-                <a class="btn btn-outline-success" href="<?= e(url('/lien-he')) ?>"><?= $order['status'] === 'delivery_failed' ? 'Liên hệ về giao thất bại' : 'Liên hệ về đơn hàng' ?></a>
+        <div class="order-detail-actions" aria-label="Thao tác đơn hàng">
+            <?php if ($order['status'] === 'pending' && $order['payment_status'] === 'pending' && ($order['payment']['method'] ?? '') === 'bank_transfer'): ?>
+                <a class="btn btn-success order-detail-actions__button" href="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/thanh-toan')) ?>">Mở thanh toán VietQR</a>
             <?php endif; ?>
-            <?php if ($order['status'] === 'pending' && $order['payment_status'] === 'pending' && ($order['payment']['method'] ?? '') === 'bank_transfer'): ?><a class="btn btn-success" href="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/thanh-toan')) ?>">Mở thanh toán VietQR</a><?php endif; ?>
-            <?php if ($order['status'] === 'pending' && $order['payment_status'] === 'pending' && ($order['payment']['method'] ?? '') === 'vnpay'): ?><form method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/thanh-toan/vnpay')) ?>"><?= csrf_field() ?><button class="btn btn-success">Thanh toán lại qua VNPay</button></form><?php endif; ?>
-            <?php if ($order['status'] === 'pending'): ?><form method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/huy')) ?>" data-confirm="Bạn có chắc muốn hủy đơn hàng này?"><?= csrf_field() ?><label class="visually-hidden" for="cancelReason">Lý do hủy đơn</label><input class="form-control form-control-sm mb-2" id="cancelReason" name="reason" value="Khách hàng hủy đơn" maxlength="500" required><button class="btn btn-outline-danger">Hủy đơn</button></form><?php endif; ?>
-            <?php if (!empty($returnContext['eligible'])): ?><a class="btn btn-outline-warning" href="<?= e(url('/tai-khoan/don-hang/' . (int) $order['id'] . '/tra-hang')) ?>">Yêu cầu trả hàng / hoàn tiền</a><?php endif; ?>
-            <form method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/mua-lai')) ?>"><?= csrf_field() ?><button class="btn btn-outline-success">Mua lại</button></form>
+            <?php if ($order['status'] === 'pending' && $order['payment_status'] === 'pending' && ($order['payment']['method'] ?? '') === 'vnpay'): ?>
+                <form class="order-detail-actions__form" method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/thanh-toan/vnpay')) ?>"><?= csrf_field() ?><button class="btn btn-success order-detail-actions__button" type="submit">Thanh toán lại qua VNPay</button></form>
+            <?php endif; ?>
+            <?php if ($order['status'] === 'shipping'): ?>
+                <form class="order-detail-actions__form" method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/da-nhan-hang')) ?>" data-confirm="Xác nhận bạn đã nhận được đơn hàng này?"><?= csrf_field() ?><button class="btn btn-success order-detail-actions__button" type="submit">Đã nhận hàng</button></form>
+            <?php endif; ?>
+            <form class="order-detail-actions__form" method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/mua-lai')) ?>"><?= csrf_field() ?><button class="btn btn-outline-success order-detail-actions__button" type="submit">Mua lại</button></form>
+            <?php if ($order['status'] === 'shipping'): ?>
+                <a class="btn btn-outline-warning order-detail-actions__button" href="<?= e(url('/lien-he')) ?>">Liên hệ về giao hàng</a>
+            <?php else: ?>
+                <a class="btn btn-outline-success order-detail-actions__button" href="<?= e(url('/lien-he')) ?>"><?= $order['status'] === 'delivery_failed' ? 'Liên hệ về giao thất bại' : 'Liên hệ về đơn hàng' ?></a>
+            <?php endif; ?>
+            <?php if (!empty($returnContext['eligible'])): ?>
+                <a class="btn btn-outline-warning order-detail-actions__button" href="<?= e(url('/tai-khoan/don-hang/' . (int) $order['id'] . '/tra-hang')) ?>">Yêu cầu trả hàng / hoàn tiền</a>
+            <?php endif; ?>
+            <?php if ($order['status'] === 'pending'): ?>
+                <div class="order-detail-actions__cancel">
+                    <form class="order-detail-actions__form" method="post" action="<?= e(url('/tai-khoan/don-hang/' . $order['id'] . '/huy')) ?>" data-confirm="Bạn có chắc muốn hủy đơn hàng này?">
+                        <?= csrf_field() ?>
+                        <label for="cancelReason">Lý do hủy đơn</label>
+                        <input class="form-control order-detail-actions__reason" id="cancelReason" name="reason" value="Khách hàng hủy đơn" maxlength="500" required>
+                        <button class="btn btn-outline-danger order-detail-actions__button" type="submit">Hủy đơn</button>
+                    </form>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
     </div>

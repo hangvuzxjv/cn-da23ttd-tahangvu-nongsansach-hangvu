@@ -437,13 +437,13 @@ final class CatalogAdminController extends Controller
                     _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                     _utf8mb4'd' COLLATE utf8mb4_unicode_ci
                 ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                    COLLATE utf8mb4_unicode_ci LIKE :name_query COLLATE utf8mb4_unicode_ci ESCAPE '='
+                    COLLATE utf8mb4_unicode_ci LIKE CONVERT(:name_query USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='
                 OR REPLACE(REPLACE(
                     p.sku COLLATE utf8mb4_unicode_ci,
                     _utf8mb4'đ' COLLATE utf8mb4_unicode_ci,
                     _utf8mb4'd' COLLATE utf8mb4_unicode_ci
                 ), _utf8mb4'Đ' COLLATE utf8mb4_unicode_ci, _utf8mb4'd' COLLATE utf8mb4_unicode_ci)
-                    COLLATE utf8mb4_unicode_ci LIKE :sku_query COLLATE utf8mb4_unicode_ci ESCAPE '='
+                    COLLATE utf8mb4_unicode_ci LIKE CONVERT(:sku_query USING utf8mb4) COLLATE utf8mb4_unicode_ci ESCAPE '='
             )";
             $normalized = str_replace(['đ', 'Đ'], 'd', $query);
             $escaped = str_replace(['=', '%', '_'], ['==', '=%', '=_'], $normalized);
@@ -669,6 +669,7 @@ final class CatalogAdminController extends Controller
             'description' => $this->postText('description'),
             'storage_instructions' => $this->postText('storage_instructions'),
             'season' => $this->postText('season'),
+            'season_months' => $this->postedSeasonMonths(),
             'nutrition' => $this->postText('nutrition'),
             'preparation' => $this->postText('preparation'),
             'tags' => $this->postText('tags'),
@@ -766,10 +767,14 @@ final class CatalogAdminController extends Controller
         if (mb_strlen($input['short_description'], 'UTF-8') > 500) {
             $errors['short_description'] = 'Mô tả ngắn tối đa 500 ký tự.';
         }
-        foreach (['season' => 255, 'tags' => 500, 'seo_title' => 255, 'seo_description' => 500] as $field => $maxLength) {
+        foreach (['season' => 255, 'season_months' => 35, 'tags' => 500, 'seo_title' => 255, 'seo_description' => 500] as $field => $maxLength) {
             if (mb_strlen($input[$field], 'UTF-8') > $maxLength) {
                 $errors[$field] = 'Trường này vượt quá ' . $maxLength . ' ký tự.';
             }
+        }
+        $monthValues = $input['season_months'] === '' ? [] : explode(',', $input['season_months']);
+        if (array_filter($monthValues, static fn (string $month): bool => preg_match('/\A(?:[1-9]|1[0-2])\z/', $month) !== 1)) {
+            $errors['season_months'] = 'Hãy chọn các tháng từ 1 đến 12.';
         }
         $shelfLife = $input['suggested_shelf_life_days'] === '' ? null : filter_var($input['suggested_shelf_life_days'], FILTER_VALIDATE_INT);
         if ($input['suggested_shelf_life_days'] !== '' && ($shelfLife === false || $shelfLife < 0 || $shelfLife > 65535)) {
@@ -854,6 +859,7 @@ final class CatalogAdminController extends Controller
                 'suggested_shelf_life_days' => $shelfLife,
                 'storage_instructions' => $input['storage_instructions'],
                 'season' => $input['season'],
+                'season_months' => $input['season_months'] !== '' ? $input['season_months'] : null,
                 'nutrition' => $input['nutrition'],
                 'preparation' => $input['preparation'],
                 'tags' => $input['tags'],
@@ -870,12 +876,12 @@ final class CatalogAdminController extends Controller
                 $statement = $database->prepare(
                     'INSERT INTO products
                      (category_id, region_id, farm_id, name, slug, sku, unit, sale_unit, pack_size, pack_size_unit, price, sale_price,
-                      suggested_shelf_life_days, storage_instructions, season, nutrition, preparation, tags,
+                      suggested_shelf_life_days, storage_instructions, season, season_months, nutrition, preparation, tags,
                       seo_title, seo_description, certifications, short_description,
                       status, is_featured, min_stock, description)
                      VALUES
                      (:category_id, :region_id, :farm_id, :name, :slug, :sku, :unit, :sale_unit, :pack_size, :pack_size_unit, :price, :sale_price,
-                      :suggested_shelf_life_days, :storage_instructions, :season, :nutrition, :preparation, :tags,
+                      :suggested_shelf_life_days, :storage_instructions, :season, :season_months, :nutrition, :preparation, :tags,
                       :seo_title, :seo_description, :certifications, :short_description,
                       :status, :is_featured, :min_stock, :description)'
                 );
@@ -888,7 +894,7 @@ final class CatalogAdminController extends Controller
                         name = :name, slug = :slug, sku = :sku, unit = :unit, sale_unit = :sale_unit,
                         pack_size = :pack_size, pack_size_unit = :pack_size_unit, price = :price, sale_price = :sale_price,
                         suggested_shelf_life_days = :suggested_shelf_life_days, storage_instructions = :storage_instructions,
-                        season = :season, nutrition = :nutrition, preparation = :preparation, tags = :tags,
+                        season = :season, season_months = :season_months, nutrition = :nutrition, preparation = :preparation, tags = :tags,
                         seo_title = :seo_title, seo_description = :seo_description,
                         certifications = :certifications, short_description = :short_description, status = :status,
                         is_featured = :is_featured, min_stock = :min_stock, description = :description WHERE id = :id AND deleted_at IS NULL'
@@ -1212,6 +1218,18 @@ final class CatalogAdminController extends Controller
     {
         $value = $_POST[$key] ?? '';
         return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    private function postedSeasonMonths(): string
+    {
+        $months = $_POST['season_months'] ?? [];
+        if (!is_array($months)) {
+            return 'invalid';
+        }
+        $months = array_map(static fn (mixed $month): string => is_scalar($month) ? trim((string) $month) : '', $months);
+        $months = array_values(array_unique(array_filter($months, static fn (string $month): bool => $month !== '')));
+        usort($months, static fn (string $left, string $right): int => (int) $left <=> (int) $right);
+        return implode(',', $months);
     }
 
     private function postId(string $key): int

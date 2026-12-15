@@ -179,7 +179,7 @@
         </td><td><?= e(InventoryLabels::status($receipt['status'])) ?></td>
         <td><?= e($receipt['receiver_name'] ?? '—') ?></td><td>
             <?php if ($canManage && $receipt['status'] === 'draft'): ?>
-                <form class="d-inline" method="post" action="<?= e(url('/admin/inventory/receipts/' . $receipt['id'] . '/confirm')) ?>" onsubmit="return confirm('Xác nhận phiếu này và cộng tồn theo lô?')"><?= csrf_field() ?><button class="btn btn-sm btn-success">Xác nhận nhập kho</button></form>
+                <form class="d-inline" method="post" action="<?= e(url('/admin/inventory/receipts/' . $receipt['id'] . '/confirm')) ?>" data-confirm="Xác nhận phiếu này và cộng tồn theo lô?"><?= csrf_field() ?><button class="btn btn-sm btn-success">Xác nhận nhập kho</button></form>
             <?php elseif ($canManage && $receipt['status'] === 'received'): ?>
                 <form method="post" action="<?= e(url('/admin/inventory/receipts/' . $receipt['id'] . '/cancel')) ?>" class="d-flex gap-1">
                     <?= csrf_field() ?><input class="form-control form-control-sm" name="reason" placeholder="Lý do hủy" required><button class="btn btn-sm btn-outline-danger">Hủy phiếu nhập</button>

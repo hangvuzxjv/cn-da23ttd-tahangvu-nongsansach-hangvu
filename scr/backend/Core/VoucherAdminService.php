@@ -63,10 +63,12 @@ final class VoucherAdminService
                 $errors['code'] = 'Mã này đã được sử dụng. Hãy chọn mã khác.';
             }
         }
-        if (!in_array($type, ['fixed', 'percent'], true)) {
-            $errors['discount_type'] = 'Hãy chọn số tiền hoặc phần trăm.';
+        if (!in_array($type, ['fixed', 'percent', 'shipping'], true)) {
+            $errors['discount_type'] = 'Hãy chọn số tiền, phần trăm hoặc miễn phí vận chuyển.';
         }
-        if ($value === false || $value < 1 || ($type === 'percent' && $value > 100)) {
+        if ($type === 'shipping') {
+            $value = 1;
+        } elseif ($value === false || $value < 1 || ($type === 'percent' && $value > 100)) {
             $errors['discount_value'] = $type === 'percent'
                 ? 'Phần trăm giảm phải từ 1 đến 100.'
                 : 'Số tiền giảm phải lớn hơn 0.';
@@ -125,7 +127,7 @@ final class VoucherAdminService
                 'code' => $code,
                 'description' => $description,
                 'discount_type' => $type,
-                'discount_value' => $value,
+                'discount_value' => $type === 'shipping' ? 1 : $value,
                 'minimum_order' => $minimum,
                 'maximum_discount' => $type === 'percent' ? $maximum : null,
                 'usage_limit' => $usageLimit,

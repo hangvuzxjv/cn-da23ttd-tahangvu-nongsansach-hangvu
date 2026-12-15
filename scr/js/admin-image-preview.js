@@ -34,9 +34,10 @@
         });
 
         if (removeButton && removeInput) {
-            removeButton.addEventListener('click', () => {
-                if (!removeInput.checked && !window.confirm('Xóa ảnh đại diện hiện tại?')) {
-                    return;
+            removeButton.addEventListener('click', async (event) => {
+                if (!removeInput.checked) {
+                    event.preventDefault();
+                    if (!(await window.AppConfirm.confirm('Xóa ảnh đại diện hiện tại?'))) return;
                 }
                 removeInput.checked = !removeInput.checked;
                 removeButton.setAttribute('aria-pressed', removeInput.checked ? 'true' : 'false');

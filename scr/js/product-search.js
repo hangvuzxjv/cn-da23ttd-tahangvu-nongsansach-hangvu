@@ -106,7 +106,7 @@
     input.addEventListener('input', () => {
         window.clearTimeout(timer);
         if (controller) controller.abort();
-        timer = window.setTimeout(loadSuggestions, 250);
+        timer = window.setTimeout(loadSuggestions, 300);
     });
 
     input.addEventListener('keydown', (event) => {

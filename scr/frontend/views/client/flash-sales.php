@@ -14,13 +14,33 @@ $activeCampaignCount = count($campaignGroups['active']);
 $upcomingCampaignCount = count($campaignGroups['upcoming']);
 $endedCampaignCount = count($campaignGroups['ended']);
 $hasActiveCampaign = $activeCampaignCount > 0;
-$defaultFilter = $hasActiveCampaign
-    ? 'active'
-    : ($upcomingCampaignCount > 0 ? 'upcoming' : ($endedCampaignCount > 0 ? 'ended' : 'active'));
-$heroCampaign = $campaignGroups['active'][0] ?? $campaignGroups['upcoming'][0] ?? null;
-$heroIsActive = $heroCampaign !== null && $heroCampaign['campaign_status'] === 'active';
+$slotCampaigns = array_merge($campaignGroups['active'], $campaignGroups['upcoming']);
 $timezone = new DateTimeZone('Asia/Ho_Chi_Minh');
 $serverNow = new DateTimeImmutable($serverTime, $timezone);
+$heroCampaign = null;
+$heroTarget = null;
+$heroIsActive = $hasActiveCampaign;
+foreach ($campaignGroups[$hasActiveCampaign ? 'active' : 'upcoming'] as $candidate) {
+    $target = new DateTimeImmutable(
+        $hasActiveCampaign ? $candidate['ends_at'] : $candidate['starts_at'],
+        $timezone
+    );
+    if ($heroTarget === null || $target < $heroTarget) {
+        $heroCampaign = $candidate;
+        $heroTarget = $target;
+    }
+}
+$selectedCampaign = $heroCampaign;
+$selectedCampaignId = $selectedCampaign === null ? 0 : (int) $selectedCampaign['id'];
+$selectedTarget = $selectedCampaign === null
+    ? null
+    : new DateTimeImmutable(
+        $heroIsActive ? $selectedCampaign['ends_at'] : $selectedCampaign['starts_at'],
+        $timezone
+    );
+$defaultFilter = $hasActiveCampaign
+    ? 'active'
+    : ($upcomingCampaignCount > 0 ? 'upcoming' : 'ended');
 ?>
 <header class="page-heading flash-sale-heading">
     <nav aria-label="Điều hướng">
@@ -33,54 +53,106 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
         <div class="flash-sale-banner__copy">
             <h1 class="h2 mb-1"><span aria-hidden="true">⚡</span> Flash Sale</h1>
             <p class="mb-0">Ưu đãi giới hạn suất, cập nhật nhanh theo tồn kho thực tế.</p>
+            <?php if (!$hasActiveCampaign && $upcomingCampaignCount === 0): ?>
+                <p class="flash-sale-banner__notice mb-0">
+                    Hiện chưa có đợt Flash Sale đang diễn ra hoặc sắp diễn ra.
+                    <a href="#flashSaleTabEnded">Xem tab Đã kết thúc</a>
+                </p>
+            <?php endif; ?>
         </div>
-        <?php if ($heroCampaign !== null): ?>
-            <?php
-            $heroTarget = new DateTimeImmutable(
-                $heroIsActive ? $heroCampaign['ends_at'] : $heroCampaign['starts_at'],
-                $timezone
-            );
-            ?>
-            <div class="flash-sale-banner__timer">
-                <div class="small mb-1"><?= $heroIsActive ? 'Kết thúc sau' : 'Bắt đầu sau' ?></div>
-                <div class="flash-sale-countdown" data-countdown-target="<?= e($heroTarget->format(DATE_ATOM)) ?>"
-                     aria-label="<?= $heroIsActive ? 'Thời gian đến khi kết thúc' : 'Thời gian đến khi bắt đầu' ?>">
-                    <span class="flash-sale-countdown__days" data-countdown-days hidden></span>
-                    <div class="flash-sale-countdown__unit">
-                        <span class="flash-sale-countdown__value" data-countdown-hours>--</span>
-                        <span class="flash-sale-countdown__label">Giờ</span>
-                    </div>
-                    <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
-                    <div class="flash-sale-countdown__unit">
-                        <span class="flash-sale-countdown__value" data-countdown-minutes>--</span>
-                        <span class="flash-sale-countdown__label">Phút</span>
-                    </div>
-                    <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
-                    <div class="flash-sale-countdown__unit">
-                        <span class="flash-sale-countdown__value" data-countdown-seconds>--</span>
-                        <span class="flash-sale-countdown__label">Giây</span>
+        <div class="flash-sale-banner__activity">
+            <div class="flash-sale-banner__active-count">
+                <strong><?= (int) $activeCampaignCount ?></strong>
+                <span>đợt đang diễn ra</span>
+            </div>
+            <?php if ($heroCampaign !== null && $heroTarget !== null): ?>
+                <div class="flash-sale-banner__timer">
+                    <div class="small mb-1"><?= $heroIsActive ? 'Kết thúc gần nhất sau' : 'Bắt đầu gần nhất sau' ?></div>
+                    <div class="flash-sale-countdown" data-countdown-target="<?= e($heroTarget->format(DATE_ATOM)) ?>"
+                         aria-label="<?= $heroIsActive ? 'Thời gian đến khi kết thúc chương trình gần nhất' : 'Thời gian đến khi bắt đầu chương trình gần nhất' ?>">
+                        <span class="flash-sale-countdown__days" data-countdown-days hidden></span>
+                        <div class="flash-sale-countdown__unit">
+                            <span class="flash-sale-countdown__value" data-countdown-hours>--</span>
+                            <span class="flash-sale-countdown__label">Giờ</span>
+                        </div>
+                        <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
+                        <div class="flash-sale-countdown__unit">
+                            <span class="flash-sale-countdown__value" data-countdown-minutes>--</span>
+                            <span class="flash-sale-countdown__label">Phút</span>
+                        </div>
+                        <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
+                        <div class="flash-sale-countdown__unit">
+                            <span class="flash-sale-countdown__value" data-countdown-seconds>--</span>
+                            <span class="flash-sale-countdown__label">Giây</span>
+                        </div>
                     </div>
                 </div>
-            </div>
-        <?php endif; ?>
+            <?php endif; ?>
+        </div>
     </section>
 </header>
 
 <div data-flash-sale-root data-server-time="<?= e($serverTime) ?>"
      data-progress-url="<?= e(url('/flash-sale/status')) ?>"
      data-has-active="<?= $hasActiveCampaign ? '1' : '0' ?>"
-     data-default-filter="<?= e($defaultFilter) ?>">
-    <div class="flash-sale-toolbar">
-        <div class="flash-sale-filters" role="group" aria-label="Lọc đợt Flash Sale">
-            <button class="btn flash-sale-filter" type="button" data-campaign-filter="active" aria-pressed="false">
-                Đang diễn ra <span class="flash-sale-filter__count"><?= $activeCampaignCount ?></span>
-            </button>
-            <button class="btn flash-sale-filter" type="button" data-campaign-filter="upcoming" aria-pressed="false">
-                Sắp diễn ra <span class="flash-sale-filter__count"><?= $upcomingCampaignCount ?></span>
-            </button>
-            <button class="btn flash-sale-filter" type="button" data-campaign-filter="ended" aria-pressed="false">
-                Đã kết thúc <span class="flash-sale-filter__count"><?= $endedCampaignCount ?></span>
-            </button>
+     data-default-filter="<?= e($defaultFilter) ?>"
+     data-default-campaign-id="<?= $selectedCampaignId ?>">
+    <div class="flash-sale-schedule">
+        <div class="flash-sale-schedule__slots" role="tablist" aria-label="Khung giờ Flash Sale">
+            <?php foreach ($slotCampaigns as $slotCampaign): ?>
+                <?php
+                $slotStartsAt = new DateTimeImmutable($slotCampaign['starts_at'], $timezone);
+                $slotActive = $slotCampaign['campaign_status'] === 'active';
+                $slotCampaignId = (int) $slotCampaign['id'];
+                ?>
+                <button class="flash-sale-slot<?= $slotCampaignId === $selectedCampaignId ? ' is-selected' : '' ?>"
+                        type="button" role="tab"
+                        data-campaign-slot
+                        data-campaign-id="<?= $slotCampaignId ?>"
+                        data-campaign-state="<?= $slotActive ? 'active' : 'upcoming' ?>"
+                        data-campaign-name="<?= e($slotCampaign['name']) ?>"
+                        data-starts-at="<?= e($slotStartsAt->format(DATE_ATOM)) ?>"
+                        data-ends-at="<?= e((new DateTimeImmutable($slotCampaign['ends_at'], $timezone))->format(DATE_ATOM)) ?>"
+                        aria-selected="<?= $slotCampaignId === $selectedCampaignId ? 'true' : 'false' ?>">
+                    <time datetime="<?= e($slotStartsAt->format(DATE_ATOM)) ?>"><?= e($slotStartsAt->format('H:i')) ?></time>
+                    <span class="flash-sale-slot__status"><?= $slotActive ? 'Đang diễn ra' : 'Sắp diễn ra' ?></span>
+                    <span class="flash-sale-slot__name"><?= e($slotCampaign['name']) ?></span>
+                </button>
+            <?php endforeach; ?>
+        </div>
+        <button class="flash-sale-ended-tab<?= $defaultFilter === 'ended' ? ' active' : '' ?>"
+                type="button" id="flashSaleTabEnded" data-campaign-filter="ended"
+                aria-pressed="<?= $defaultFilter === 'ended' ? 'true' : 'false' ?>">
+            Đã kết thúc <span><?= $endedCampaignCount ?></span>
+        </button>
+    </div>
+    <div class="flash-sale-selected-bar" data-flash-selected-bar<?= $selectedCampaign === null ? ' hidden' : '' ?>>
+        <div class="flash-sale-selected-bar__timer">
+            <div class="flash-sale-selected-bar__copy">
+                <span class="flash-sale-selected-bar__campaign" data-selected-campaign-name><?= e($selectedCampaign['name'] ?? '') ?></span>
+                <span class="flash-sale-selected-bar__label" data-selected-countdown-label><?= $heroIsActive ? 'Kết thúc trong' : 'Bắt đầu sau' ?></span>
+            </div>
+            <div class="flash-sale-countdown" data-selected-countdown
+                 data-countdown-target="<?= $selectedTarget === null ? '' : e($selectedTarget->format(DATE_ATOM)) ?>"
+                 aria-label="<?= $heroIsActive ? 'Thời gian đến khi kết thúc' : 'Thời gian đến khi bắt đầu' ?>">
+                <span class="flash-sale-countdown__days" data-countdown-days hidden></span>
+                <div class="flash-sale-countdown__unit">
+                    <span class="flash-sale-countdown__value" data-countdown-hours>--</span>
+                    <span class="flash-sale-countdown__label">Giờ</span>
+                </div>
+                <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
+                <div class="flash-sale-countdown__unit">
+                    <span class="flash-sale-countdown__value" data-countdown-minutes>--</span>
+                    <span class="flash-sale-countdown__label">Phút</span>
+                </div>
+                <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
+                <div class="flash-sale-countdown__unit">
+                    <span class="flash-sale-countdown__value" data-countdown-seconds>--</span>
+                    <span class="flash-sale-countdown__label">Giây</span>
+                </div>
+            </div>
+            <button class="flash-sale-reminder" type="button" data-flash-reminder hidden aria-pressed="false">Nhắc tôi</button>
+            <span class="visually-hidden" data-flash-reminder-status role="status" aria-live="polite"></span>
         </div>
         <label class="flash-sale-sort">
             <span>Sắp xếp</span>
@@ -93,19 +165,22 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
     </div>
     <div class="small text-danger mb-2" data-flash-poll-message role="status" aria-live="polite"></div>
     <section class="flash-sale-empty" data-flash-filter-empty hidden>
-        <p class="mb-3">Hiện chưa có chương trình thuộc trạng thái này.</p>
-        <a class="btn btn-outline-success" href="<?= e(url('/san-pham')) ?>">Xem sản phẩm</a>
+        <?php if (!$hasActiveCampaign && $upcomingCampaignCount === 0 && $endedCampaignCount === 0): ?>
+            <p class="mb-3">Chưa có đợt Flash Sale nào để hiển thị.</p>
+            <a class="btn btn-outline-success" href="#flashSaleTabEnded">Xem tab Đã kết thúc</a>
+        <?php else: ?>
+            <p class="mb-3">Hiện chưa có chương trình thuộc trạng thái này.</p>
+            <a class="btn btn-outline-success" href="<?= e(url('/san-pham')) ?>">Xem sản phẩm</a>
+        <?php endif; ?>
     </section>
 
+    <?php $endedCampaignIndex = 0; ?>
     <?php foreach ($campaignGroups as $campaignState => $stateCampaigns): ?>
         <?php foreach ($stateCampaigns as $campaign): ?>
             <?php
             $active = $campaignState === 'active';
             $upcoming = $campaignState === 'upcoming';
             $ended = $campaignState === 'ended';
-            $target = $upcoming
-                ? new DateTimeImmutable($campaign['starts_at'], $timezone)
-                : null;
             $endsAt = new DateTimeImmutable($campaign['ends_at'], $timezone);
             $endDate = $endsAt->format('Y-m-d');
             $today = $serverNow->format('Y-m-d');
@@ -115,47 +190,50 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
                 : ($endDate === $tomorrow
                     ? 'Kết thúc lúc ' . $endsAt->format('H:i') . ' ngày mai'
                     : 'Kết thúc lúc ' . $endsAt->format('H:i d/m/Y'));
+            $hideEndedCampaign = $ended && ++$endedCampaignIndex > 10;
+            $campaignId = (int) $campaign['id'];
+            $showCampaignInitially = $defaultFilter === 'ended'
+                ? ($ended && !$hideEndedCampaign)
+                : $campaignId === $selectedCampaignId;
+            $hideCampaignInitially = !$showCampaignInitially || $hideEndedCampaign;
             ?>
             <section class="flash-sale-campaign flash-sale-campaign--<?= e($campaignState) ?>"
-                     data-flash-campaign data-campaign-state="<?= e($campaignState) ?>">
-                <div class="flash-sale-campaign__heading">
-                    <div class="flash-sale-campaign__title">
-                        <span class="badge <?= $active ? 'text-bg-danger' : ($upcoming ? 'text-bg-warning' : 'text-bg-secondary') ?>">
-                            <?= $active ? 'Đang diễn ra' : ($upcoming ? 'Sắp diễn ra' : 'Đã kết thúc') ?>
-                        </span>
-                        <h2><?= e($campaign['name']) ?></h2>
-                        <?php if ($active): ?>
-                            <p><?= e($endTimeLabel) ?></p>
-                        <?php elseif ($upcoming): ?>
-                            <p>Chương trình sắp bắt đầu; sản phẩm chưa thể mua.</p>
-                        <?php else: ?>
-                            <p>Chương trình đã kết thúc.</p>
-                        <?php endif; ?>
-                    </div>
-                    <?php if ($upcoming && $target !== null): ?>
-                        <div class="flash-sale-countdown-wrap">
-                            <div class="small mb-1">Bắt đầu sau</div>
-                            <div class="flash-sale-countdown" data-countdown-target="<?= e($target->format(DATE_ATOM)) ?>"
-                                 aria-label="Thời gian đến khi bắt đầu">
-                                <span class="flash-sale-countdown__days" data-countdown-days hidden></span>
-                                <div class="flash-sale-countdown__unit">
-                                    <span class="flash-sale-countdown__value" data-countdown-hours>--</span>
-                                    <span class="flash-sale-countdown__label">Giờ</span>
-                                </div>
-                                <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
-                                <div class="flash-sale-countdown__unit">
-                                    <span class="flash-sale-countdown__value" data-countdown-minutes>--</span>
-                                    <span class="flash-sale-countdown__label">Phút</span>
-                                </div>
-                                <span class="flash-sale-countdown__separator" aria-hidden="true">:</span>
-                                <div class="flash-sale-countdown__unit">
-                                    <span class="flash-sale-countdown__value" data-countdown-seconds>--</span>
-                                    <span class="flash-sale-countdown__label">Giây</span>
-                                </div>
-                            </div>
+                     data-flash-campaign data-campaign-id="<?= $campaignId ?>"
+                     data-campaign-state="<?= e($campaignState) ?>"
+                     <?= $hideCampaignInitially ? 'hidden' : '' ?>>
+                <?php if ($ended): ?>
+                    <?php
+                    $startsAt = new DateTimeImmutable($campaign['starts_at'], $timezone);
+                    ?>
+                    <details class="flash-sale-ended-details">
+                        <summary class="flash-sale-ended-summary">
+                            <span class="flash-sale-ended-summary__copy">
+                                <strong><?= e($campaign['name']) ?></strong>
+                                <span>
+                                    <time datetime="<?= e($startsAt->format(DATE_ATOM)) ?>"><?= e($startsAt->format('d/m/Y H:i')) ?></time>
+                                    –
+                                    <time datetime="<?= e($endsAt->format(DATE_ATOM)) ?>"><?= e($endsAt->format('d/m/Y H:i')) ?></time>
+                                </span>
+                            </span>
+                            <span class="flash-sale-ended-summary__count"><?= count($campaign['items']) ?> sản phẩm</span>
+                            <span class="flash-sale-ended-summary__toggle" aria-hidden="true"></span>
+                        </summary>
+                        <div class="flash-sale-ended-details__body">
+                <?php else: ?>
+                    <div class="flash-sale-campaign__heading">
+                        <div class="flash-sale-campaign__title">
+                            <span class="badge <?= $active ? 'text-bg-danger' : 'text-bg-warning' ?>">
+                                <?= $active ? 'Đang diễn ra' : 'Sắp diễn ra' ?>
+                            </span>
+                            <h2><?= e($campaign['name']) ?></h2>
+                            <?php if ($active): ?>
+                                <p><?= e($endTimeLabel) ?></p>
+                            <?php else: ?>
+                                <p>Chương trình sắp bắt đầu; sản phẩm chưa thể mua.</p>
+                            <?php endif; ?>
                         </div>
-                    <?php endif; ?>
-                </div>
+                    </div>
+                <?php endif; ?>
                 <div class="flash-sale-product-grid" data-flash-grid aria-label="Sản phẩm trong đợt Flash Sale">
                     <?php foreach ($campaign['items'] as $item): ?>
                         <?php
@@ -166,14 +244,17 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
                         $soldPercent = (int) $item['quota'] > 0
                             ? min(100, (int) round((int) $item['sold_quantity'] * 100 / (int) $item['quota']))
                             : 0;
+                        $soldRatio = (int) $item['quota'] > 0
+                            ? (int) $item['sold_quantity'] / (int) $item['quota']
+                            : 0;
                         $soldOut = (int) $item['remaining'] < 1;
                         $saleStatusKey = $soldOut ? 'sold-out'
                             : ((int) $item['sold_quantity'] === 0 ? 'new'
-                                : ((int) $item['quota'] > 0 && (int) $item['remaining'] / (int) $item['quota'] <= .2 ? 'low' : ''));
+                                : ($soldRatio > .8 ? 'low' : ''));
                         $saleStatusLabel = $soldOut ? 'Đã hết suất'
                             : ($saleStatusKey === 'new' ? 'Mới mở bán'
                                 : ($saleStatusKey === 'low' ? '🔥 Sắp hết' : ''));
-                        $progressTone = $soldPercent >= 80 ? 'red' : ($soldPercent >= 50 ? 'orange' : 'green');
+                        $progressTone = $soldRatio > .8 ? 'red' : ($soldRatio >= .5 ? 'orange' : 'green');
                         $canBuy = $active && (int) $item['max_buy_quantity'] > 0;
                         $disabledText = (int) $item['remaining'] < 1 ? 'Đã hết suất'
                             : ((int) $item['user_remaining'] < 1 ? 'Bạn đã đạt giới hạn mua'
@@ -227,36 +308,38 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
                                         </div>
                                         <del class="flash-sale-original-price"><?= e(ProductUnitFormatter::priceLabel((float) $item['normal_price'], $saleUnitLabel)) ?></del>
                                         <?php if ($referencePrice !== null): ?><div class="small text-secondary"><?= e($referencePrice) ?></div><?php endif; ?>
-                                        <?php if ($savingAmount >= 1000): ?><div class="flash-sale-saving">Tiết kiệm <?= number_format($savingAmount, 0, ',', '.') ?> ₫</div><?php endif; ?>
+                                        <?php if ($savingAmount >= 1000): ?><div class="flash-sale-saving">Tiết kiệm <?= e(number_format($savingAmount, 0, ',', '.')) ?> ₫</div><?php endif; ?>
                                     </div>
-                                    <div class="flash-sale-stock-row">
-                                        <span class="flash-sale-stock-count">Đã bán <span data-sold-count><?= (int) $item['sold_quantity'] ?></span>/<?= (int) $item['quota'] ?></span>
-                                        <span class="flash-sale-stock-status" data-flash-sale-status data-status="<?= e($saleStatusKey) ?>"<?= $saleStatusKey === '' ? ' hidden' : '' ?>><?= e($saleStatusLabel) ?></span>
-                                    </div>
-                                    <div class="progress flash-sale-progress mt-1 mb-3" role="progressbar" aria-label="Tiến độ Flash Sale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?= $soldPercent ?>">
+                                    <div class="progress flash-sale-progress" role="progressbar" aria-label="Tiến độ Flash Sale" aria-valuemin="0" aria-valuemax="100" aria-valuenow="<?= $soldPercent ?>">
                                         <div class="progress-bar flash-sale-progress__bar flash-sale-progress--<?= e($progressTone) ?>" data-sold-progress data-progress="<?= $soldPercent ?>"></div>
+                                        <div class="flash-sale-stock-row">
+                                            <span class="flash-sale-stock-count">Đã bán <span data-sold-count><?= (int) $item['sold_quantity'] ?></span>/<?= (int) $item['quota'] ?></span>
+                                            <span class="flash-sale-stock-status" data-flash-sale-status data-status="<?= e($saleStatusKey) ?>"<?= $saleStatusKey === '' ? ' hidden' : '' ?>><?= e($saleStatusLabel) ?></span>
+                                        </div>
                                     </div>
-                                    <div class="mt-auto" data-flash-action>
+                                    <div class="flash-sale-card-action" data-flash-action>
                                         <?php if ($upcoming): ?>
-                                            <button class="btn btn-secondary w-100" type="button" disabled>Chưa bắt đầu</button>
+                                            <span class="visually-hidden">Chưa bắt đầu</span>
                                         <?php elseif ($ended): ?>
-                                            <button class="btn btn-secondary w-100" type="button" disabled>Đã kết thúc</button>
+                                            <span class="visually-hidden">Đã kết thúc</span>
+                                        <?php elseif ($soldOut): ?>
+                                            <span class="visually-hidden">Đã hết suất</span>
                                         <?php elseif (!$canBuy): ?>
-                                            <button class="btn btn-secondary w-100" type="button" disabled><?= e($disabledText) ?></button>
+                                            <button class="flash-sale-cart-button is-disabled" type="button" disabled aria-label="<?= e($disabledText) ?>" title="<?= e($disabledText) ?>">
+                                                <span aria-hidden="true">+</span>
+                                            </button>
                                         <?php elseif (!$loggedIn): ?>
-                                            <a class="btn btn-danger w-100 flash-sale-buy-button" href="<?= e($loginUrl) ?>">Đăng nhập để mua Flash Sale</a>
+                                            <a class="flash-sale-cart-button" href="<?= e($loginUrl) ?>" aria-label="Đăng nhập để thêm <?= e($item['product_name']) ?> vào giỏ" title="Đăng nhập để thêm vào giỏ">
+                                                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.1 10.1a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 1.9-1.4L22 8H6"></path><circle cx="10" cy="20" r="1.2"></circle><circle cx="18" cy="20" r="1.2"></circle></svg>
+                                            </a>
                                         <?php else: ?>
                                             <form data-cart-add="<?= e(url('/gio-hang/them')) ?>" data-login-url="<?= e($loginUrl) ?>">
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="product_id" value="<?= (int) $item['product_id'] ?>">
-                                                <div class="flash-sale-buy-controls">
-                                                    <div class="flash-sale-quantity" data-flash-quantity-controls>
-                                                        <button class="flash-sale-quantity__button" type="button" data-flash-quantity-step="-1" aria-label="Giảm số lượng" disabled>−</button>
-                                                        <input class="form-control" type="number" name="quantity" data-max-buy="<?= (int) $item['max_buy_quantity'] ?>" value="1" min="1" max="<?= (int) $item['max_buy_quantity'] ?>" step="1" aria-label="Số lượng <?= e($item['product_name']) ?>">
-                                                        <button class="flash-sale-quantity__button" type="button" data-flash-quantity-step="1" aria-label="Tăng số lượng"<?= (int) $item['max_buy_quantity'] <= 1 ? ' disabled' : '' ?>>+</button>
-                                                    </div>
-                                                    <button class="btn btn-danger flash-sale-buy-button" type="submit">Mua ngay</button>
-                                                </div>
+                                                <input type="hidden" name="quantity" data-max-buy="<?= (int) $item['max_buy_quantity'] ?>" value="1">
+                                                <button class="flash-sale-cart-button" type="submit" aria-label="Thêm <?= e($item['product_name']) ?> vào giỏ" title="Thêm vào giỏ">
+                                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.1 10.1a2 2 0 0 0 2 1.6h8.8a2 2 0 0 0 1.9-1.4L22 8H6"></path><circle cx="10" cy="20" r="1.2"></circle><circle cx="18" cy="20" r="1.2"></circle></svg>
+                                                </button>
                                                 <div data-cart-message aria-live="polite"></div>
                                             </form>
                                         <?php endif; ?>
@@ -266,9 +349,20 @@ $serverNow = new DateTimeImmutable($serverTime, $timezone);
                         </div>
                     <?php endforeach; ?>
                 </div>
+                <?php if ($ended): ?>
+                        </div>
+                    </details>
+                <?php endif; ?>
             </section>
         <?php endforeach; ?>
     <?php endforeach; ?>
+    <?php if ($endedCampaignCount > 10): ?>
+        <div class="flash-sale-ended-more" data-flash-ended-more-controls<?= $defaultFilter !== 'ended' ? ' hidden' : '' ?>>
+            <button class="btn btn-outline-success" type="button" data-flash-ended-more>
+                Xem thêm
+            </button>
+        </div>
+    <?php endif; ?>
 </div>
 
 <aside class="flash-sale-footer-note">

@@ -22,9 +22,11 @@
         const feedback = button.closest('.voucher-card')?.querySelector('[data-copy-feedback]');
         try {
             await copyText(button.getAttribute('data-copy-voucher') || '');
-            if (feedback) feedback.textContent = 'Đã sao chép';
+            window.AppToast.show('Đã sao chép mã voucher.', 'success');
+            if (feedback) feedback.textContent = '';
         } catch (error) {
-            if (feedback) feedback.textContent = error instanceof Error ? error.message : 'Không thể sao chép mã.';
+            window.AppToast.show(error instanceof Error ? error.message : 'Không thể sao chép mã.', 'error');
+            if (feedback) feedback.textContent = '';
         }
     });
 })();

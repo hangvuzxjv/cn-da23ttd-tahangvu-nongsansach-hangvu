@@ -49,6 +49,33 @@ final class CustomerVoucherController extends Controller
         ]);
     }
 
+    public function subscribeNewsletter(): void
+    {
+        $email = $_POST['email'] ?? null;
+        if (!is_string($email)) {
+            flash('error', 'Vui lòng nhập địa chỉ email hợp lệ.');
+            redirect('/');
+        }
+        $email = trim($email);
+        if (mb_strlen($email, 'UTF-8') > 190 || filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            flash('error', 'Vui lòng nhập địa chỉ email hợp lệ.');
+            redirect('/');
+        }
+
+        try {
+            Database::connection()->prepare(
+                "INSERT INTO newsletter_subscriptions (email, status)
+                 VALUES (:email, 'active')
+                 ON DUPLICATE KEY UPDATE status = 'active'"
+            )->execute(['email' => $email]);
+            flash('success', 'Đã đăng ký nhận ưu đãi qua email.');
+        } catch (Throwable $exception) {
+            error_log('Newsletter subscription failed: ' . $exception->getMessage());
+            flash('error', 'Chưa thể đăng ký lúc này. Vui lòng thử lại sau.');
+        }
+        redirect('/');
+    }
+
     public function claim(string $id): void
     {
         $user = Auth::user();

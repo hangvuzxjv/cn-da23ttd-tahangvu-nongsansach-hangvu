@@ -38,7 +38,7 @@
                     <button class="btn btn-primary" type="submit">Lưu</button>
                 </div><?= csrf_field() ?></div>
             </form>
-            <form class="mt-3" method="post" action="<?= e(url('/admin/inventory/expire-batches')) ?>" onsubmit="return confirm('Chuyển các lô đã quá hạn sang trạng thái đã hết?')">
+            <form class="mt-3" method="post" action="<?= e(url('/admin/inventory/expire-batches')) ?>" data-confirm="Chuyển các lô đã quá hạn sang trạng thái đã hết?">
                 <?= csrf_field() ?><button class="btn btn-outline-danger">Chuyển lô quá hạn sang đã hết</button>
             </form>
         <?php endif; ?>

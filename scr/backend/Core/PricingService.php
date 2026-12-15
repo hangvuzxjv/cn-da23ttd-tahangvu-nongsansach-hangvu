@@ -34,6 +34,7 @@ final class PricingService
             );
         }
 
+        $shipping = null;
         $discount = 0;
         $voucher = null;
         if ($voucherCode !== null && trim($voucherCode) !== '') {
@@ -63,7 +64,10 @@ final class PricingService
             if ($eligible < 1) {
                 throw new PricingException('Mã giảm giá không áp dụng cho sản phẩm trong giỏ.');
             }
-            if ($voucher['discount_type'] === 'percent') {
+            if ($voucher['discount_type'] === 'shipping') {
+                $shipping = $this->shippingQuote($regionId, $subtotal);
+                $discount = min($subtotal, $shipping['fee']);
+            } elseif ($voucher['discount_type'] === 'percent') {
                 $percentHundredths = self::decimalToHundredths((string) $voucher['discount_value']);
                 $discount = intdiv(($eligible * $percentHundredths) + 5000, 10000);
                 if ($voucher['maximum_discount'] !== null) {
@@ -75,7 +79,7 @@ final class PricingService
             $discount = min($subtotal, max(0, $discount));
         }
 
-        $shipping = $this->shippingQuote($regionId, $subtotal);
+        $shipping ??= $this->shippingQuote($regionId, $subtotal);
         return [
             'subtotal' => $subtotal,
             'discount' => $discount,
