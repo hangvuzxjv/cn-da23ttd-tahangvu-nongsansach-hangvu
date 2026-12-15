@@ -27,6 +27,16 @@ try {
     )->execute(['email' => $email, 'password' => password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT)]);
     $userId = (int) $database->lastInsertId();
     $database->prepare(
+        'INSERT INTO orders
+            (user_id, order_no, status, payment_status, recipient_name, recipient_phone,
+             shipping_address, subtotal, shipping_fee, discount_amount, total_amount)
+         VALUES (:user_id, :order_no, \'completed\', \'paid\', \'Checkout Test\', \'0900000000\',
+                 \'Previous delivered test order\', 0, 0, 0, 0)'
+    )->execute([
+        'user_id' => $userId,
+        'order_no' => 'CHECKOUT-BASELINE-' . strtoupper(bin2hex(random_bytes(6))),
+    ]);
+    $database->prepare(
         "INSERT INTO addresses (user_id, recipient_name, phone, region_id, address_line, ward, is_default)
          VALUES (:user_id, 'Checkout Test', '0900000000', :region_id, 'Test address', 'Test ward', 1)"
     )->execute(['user_id' => $userId, 'region_id' => $regionId]);
@@ -44,6 +54,15 @@ try {
          VALUES (:code, 'One-use checkout test', 'fixed', 1000, 0, 1, 1, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY), 'active')"
     )->execute(['code' => $voucherCode]);
     $voucherId = (int) $database->lastInsertId();
+    $shippingVoucherCode = 'SHIP-' . strtoupper(bin2hex(random_bytes(4)));
+    $database->prepare(
+        "INSERT INTO vouchers
+            (code, description, discount_type, discount_value, minimum_order, usage_limit, per_user_limit,
+             starts_at, ends_at, status)
+         VALUES (:code, 'Free shipping checkout test', 'shipping', 1, 0, 1, 1,
+                 NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY), 'active')"
+    )->execute(['code' => $shippingVoucherCode]);
+    $shippingVoucherId = (int) $database->lastInsertId();
     $database->commit();
 } catch (Throwable $exception) {
     if ($database->inTransaction()) {
@@ -51,6 +70,28 @@ try {
     }
     throw $exception;
 }
+
+$pricingQuantity = max(
+    1,
+    (int) ceil(300000 / PricingService::moneyToVnd((string) $product['price']))
+);
+$pricingItems = [[
+    'product_id' => (int) $product['id'],
+    'quantity' => $pricingQuantity,
+    'unit_price' => (string) $product['price'],
+]];
+$regularShippingQuote = (new PricingService($database))->quote($pricingItems, $regionId, null, $userId);
+$freeShippingQuote = (new PricingService($database))->quote(
+    $pricingItems,
+    $regionId,
+    $shippingVoucherCode,
+    $userId
+);
+if ($freeShippingQuote['discount'] !== $regularShippingQuote['shipping_fee']
+    || $freeShippingQuote['total'] !== $freeShippingQuote['subtotal']) {
+    throw new RuntimeException('A shipping voucher did not waive the quoted delivery fee.');
+}
+$database->prepare('DELETE FROM vouchers WHERE id = :id')->execute(['id' => $shippingVoucherId]);
 
 $inventory = new InventoryService($database);
 $availableBefore = $inventory->availableStock((int) $product['id']);
@@ -141,9 +182,10 @@ $delivery = $orders->place($userId, [
     'address_id' => $addressId,
     'payment_method' => 'cod',
 ]);
-foreach (['confirmed', 'processing', 'shipping', 'completed'] as $status) {
+foreach (['confirmed', 'processing', 'shipping'] as $status) {
     $orders->transition((int) $delivery['id'], $userId, $status, 'Automated COD transition test', true);
 }
+$orders->confirmReceived((int) $delivery['id'], $userId);
 $paymentQuery = $database->prepare(
     'SELECT o.payment_status, p.status FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.id = :id'
 );

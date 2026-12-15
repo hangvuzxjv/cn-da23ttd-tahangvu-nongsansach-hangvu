@@ -15,6 +15,21 @@ function loadCommerceSampleData(PDO $pdo, bool $remove = false): void
         $customerEmails[] = sprintf('demo.customer%02d@example.test', $index);
     }
 
+    $demoUsers = "SELECT id FROM users WHERE email LIKE 'demo.customer%@example.test'";
+    $pdo->exec("DELETE FROM order_returns WHERE order_id IN (SELECT id FROM orders WHERE order_no LIKE 'DEMO-ORDER-%')");
+    $pdo->exec("DELETE FROM delivery_failures WHERE order_id IN (SELECT id FROM orders WHERE order_no LIKE 'DEMO-ORDER-%')");
+    $pdo->exec(
+        "DELETE FROM support_tickets
+         WHERE order_id IN (SELECT id FROM orders WHERE order_no LIKE 'DEMO-ORDER-%')
+            OR user_id IN ({$demoUsers})"
+    );
+    $pdo->exec("DELETE FROM customer_mission_rewards WHERE user_id IN ({$demoUsers})");
+    $pdo->exec(
+        "DELETE FROM customer_referrals
+         WHERE referrer_user_id IN ({$demoUsers}) OR referred_user_id IN ({$demoUsers})"
+    );
+    $pdo->exec("DELETE FROM customer_referral_codes WHERE user_id IN ({$demoUsers})");
+
     $orderIds = $pdo->query("SELECT id FROM orders WHERE order_no LIKE 'DEMO-ORDER-%'")->fetchAll(PDO::FETCH_COLUMN);
     if ($orderIds) {
         $marks = implode(',', array_fill(0, count($orderIds), '?'));
@@ -280,14 +295,53 @@ function loadCommerceSampleData(PDO $pdo, bool $remove = false): void
         ['DEMO-GIAM50K', 'Giảm 50.000 đồng cho nhóm trái cây.', 'fixed', 50000, 300000, 20, 1, 0, '-1 day', '+30 days', 'active'],
         ['DEMO-HET-HAN', 'Mã mẫu đã hết hạn.', 'fixed', 20000, 0, 10, 1, 0, '-30 days', '-1 day', 'inactive'],
         ['DEMO-HET-LUOT', 'Mã mẫu đã dùng hết lượt.', 'fixed', 10000, 0, 1, 1, 1, '-1 day', '+30 days', 'active'],
+        ['DEMO-NHIEMVU-REVIEW-01', 'Voucher mẫu thưởng đánh giá sản phẩm.', 'fixed', 10000, 100000, 1, 1, 0, '-1 day', '+30 days', 'active'],
+        ['DEMO-NHIEMVU-THANG-02', 'Voucher mẫu thưởng mốc chi tiêu tháng.', 'fixed', 20000, 200000, 1, 1, 0, '-1 day', '+30 days', 'active'],
+        ['DEMO-NHIEMVU-GIOITHIEU-01', 'Voucher mẫu thưởng giới thiệu khách hàng.', 'fixed', 15000, 200000, 1, 1, 0, '-1 day', '+30 days', 'active'],
+        ['DEMO-NHIEMVU-GIOITHIEU-02', 'Voucher mẫu thưởng giới thiệu khách hàng.', 'fixed', 15000, 200000, 1, 1, 0, '-1 day', '+30 days', 'active'],
     ];
     foreach ($voucherData as $voucher) {
-        $pdo->prepare('INSERT INTO vouchers (code, description, discount_type, discount_value, minimum_order, usage_limit, per_user_limit, used_count, starts_at, ends_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        $pdo->prepare(
+            "INSERT INTO vouchers
+                (code, description, discount_type, discount_value, minimum_order, usage_limit,
+                 per_user_limit, used_count, starts_at, ends_at, status, audience, auto_rule, valid_days_after_grant)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'targeted', 'none', 30)"
+        )
             ->execute([$voucher[0], $voucher[1], $voucher[2], $voucher[3], $voucher[4], $voucher[5], $voucher[6], $voucher[7], $now->modify($voucher[8])->format('Y-m-d H:i:s'), $now->modify($voucher[9])->format('Y-m-d H:i:s'), $voucher[10]]);
     }
     $voucherId = (int) $pdo->query("SELECT id FROM vouchers WHERE code = 'DEMO-GIAM10'")->fetchColumn();
     $pdo->prepare('INSERT INTO voucher_usages (voucher_id, user_id, order_id, discount_amount) VALUES (?, ?, ?, ?)')
         ->execute([$voucherId, $customerIds[0], $createdOrders[0], $orderRows[0]['discount']]);
+
+    $referralCode = 'DM' . str_pad((string) $customerIds[0], 10, '0', STR_PAD_LEFT);
+    $pdo->prepare('INSERT INTO customer_referral_codes (user_id, code) VALUES (?, ?)')->execute([$customerIds[0], $referralCode]);
+    $pdo->prepare(
+        'INSERT INTO customer_referrals
+            (referrer_user_id, referred_user_id, referral_code, status, qualifying_order_id, rewarded_at)
+         VALUES (?, ?, ?, "rewarded", ?, ?)'
+    )->execute([$customerIds[0], $customerIds[1], $referralCode, $createdOrders[11], $now->format('Y-m-d H:i:s')]);
+
+    $missionGrants = [
+        [$customerIds[0], 'review', 'demo-review-001', 'DEMO-NHIEMVU-REVIEW-01', 'review_reward'],
+        [$customerIds[1], 'monthly_spend', $now->format('Y-m'), 'DEMO-NHIEMVU-THANG-02', 'monthly_milestone'],
+        [$customerIds[0], 'referral', 'demo-referral-002', 'DEMO-NHIEMVU-GIOITHIEU-01', 'referral'],
+        [$customerIds[1], 'referral', 'demo-referral-001', 'DEMO-NHIEMVU-GIOITHIEU-02', 'referral'],
+    ];
+    $findMissionVoucher = $pdo->prepare('SELECT id FROM vouchers WHERE code = ?');
+    $grantVoucher = $pdo->prepare(
+        'INSERT INTO user_vouchers (user_id, voucher_id, source, expires_at)
+         VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 30 DAY))'
+    );
+    $insertMissionReward = $pdo->prepare(
+        'INSERT INTO customer_mission_rewards (user_id, mission_code, reference_key, voucher_id)
+         VALUES (?, ?, ?, ?)'
+    );
+    foreach ($missionGrants as [$userId, $missionCode, $referenceKey, $voucherCode, $source]) {
+        $findMissionVoucher->execute([$voucherCode]);
+        $missionVoucherId = (int) $findMissionVoucher->fetchColumn();
+        $grantVoucher->execute([$userId, $missionVoucherId, $source]);
+        $insertMissionReward->execute([$userId, $missionCode, $referenceKey, $missionVoucherId]);
+    }
 
     $insertReview = $pdo->prepare('INSERT INTO reviews (user_id, product_id, order_id, rating, title, content, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
     for ($index = 0; $index < 72; $index++) {
@@ -327,6 +381,121 @@ function loadCommerceSampleData(PDO $pdo, bool $remove = false): void
     foreach ($contacts as $index => $contact) {
         $insertContact->execute([...$contact, $now->modify('-' . ($index + 2) . ' days')->format('Y-m-d H:i:s')]);
     }
+
+    $adminId = (int) $pdo->query("SELECT id FROM users WHERE email = 'admin@example.com'")->fetchColumn();
+    if ($adminId < 1) {
+        throw new RuntimeException('Không tìm thấy tài khoản quản trị mẫu để gắn dữ liệu nghiệp vụ.');
+    }
+
+    $ticketFixtures = [
+        [0, 0, 'don_hang', 'open', 'Khách hỏi thời gian xác nhận đơn hàng.'],
+        [1, 11, 'thanh_toan', 'answered', 'Khách cần đối chiếu giao dịch chuyển khoản.'],
+        [2, 18, 'san_pham', 'closed', 'Khách hỏi cách bảo quản sản phẩm.'],
+        [3, 25, 'giao_hang', 'answered', 'Khách yêu cầu cập nhật khung giờ nhận hàng.'],
+    ];
+    $insertTicket = $pdo->prepare(
+        'INSERT INTO support_tickets (user_id, order_id, subject, category, status, created_at, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)'
+    );
+    $insertSupportMessage = $pdo->prepare(
+        'INSERT INTO support_messages (ticket_id, sender_type, sender_id, body, created_at)
+         VALUES (?, ?, ?, ?, ?)'
+    );
+    foreach ($ticketFixtures as $index => [$customerIndex, $orderIndex, $category, $status, $subject]) {
+        $createdAt = $now->modify('-' . ($index + 1) . ' days')->format('Y-m-d H:i:s');
+        $closedAt = $status === 'closed' ? $now->modify('-12 hours')->format('Y-m-d H:i:s') : null;
+        $insertTicket->execute([
+            $customerIds[$customerIndex], $createdOrders[$orderIndex], $subject, $category, $status, $createdAt, $closedAt,
+        ]);
+        $ticketId = (int) $pdo->lastInsertId();
+        $insertSupportMessage->execute([
+            $ticketId, 'customer', $customerIds[$customerIndex], 'Tôi cần cửa hàng hỗ trợ nội dung này.', $createdAt,
+        ]);
+        if ($status !== 'open') {
+            $insertSupportMessage->execute([
+                $ticketId, 'admin', $adminId, 'Cửa hàng đã tiếp nhận và phản hồi yêu cầu.', $now->modify('-12 hours')->format('Y-m-d H:i:s'),
+            ]);
+        }
+    }
+
+    $returnFixtures = [
+        [4, 'damaged', 'pending', null],
+        [11, 'quality', 'approved', 'replace'],
+        [18, 'wrong_product', 'rejected', 'none'],
+        [25, 'missing_items', 'cancelled', 'none'],
+    ];
+    $findReturnItem = $pdo->prepare(
+        'SELECT id, quantity FROM order_items WHERE order_id = ? ORDER BY id LIMIT 1'
+    );
+    $insertReturn = $pdo->prepare(
+        'INSERT INTO order_returns
+            (order_id, user_id, reason_code, description, status, resolution, admin_note,
+             requested_at, decided_at, decided_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    $insertReturnItem = $pdo->prepare(
+        'INSERT INTO order_return_items (return_id, order_item_id, quantity) VALUES (?, ?, ?)'
+    );
+    $insertReturnHistory = $pdo->prepare(
+        'INSERT INTO order_return_history (return_id, status, note, changed_by, created_at)
+         VALUES (?, ?, ?, ?, ?)'
+    );
+    foreach ($returnFixtures as $index => [$orderIndex, $reason, $status, $resolution]) {
+        $orderId = $createdOrders[$orderIndex];
+        $orderUserId = $customerIds[$orderRows[$orderIndex]['customerIndex']];
+        $requestedAt = $now->modify('-' . (count($returnFixtures) - $index + 1) . ' hours')->format('Y-m-d H:i:s');
+        $decidedAt = $status === 'pending'
+            ? null
+            : $now->modify('-' . (count($returnFixtures) - $index) . ' hours')->format('Y-m-d H:i:s');
+        $insertReturn->execute([
+            $orderId, $orderUserId, $reason, 'Yêu cầu mẫu để kiểm tra quy trình đổi trả.',
+            $status, $resolution, $status === 'pending' ? null : 'Đã xử lý dữ liệu mẫu.',
+            $requestedAt, $decidedAt, $status === 'pending' ? null : $adminId,
+        ]);
+        $returnId = (int) $pdo->lastInsertId();
+        $findReturnItem->execute([$orderId]);
+        $returnItem = $findReturnItem->fetch();
+        if (!$returnItem) {
+            throw new RuntimeException('Đơn mẫu không có sản phẩm để tạo yêu cầu đổi trả.');
+        }
+        $insertReturnItem->execute([$returnId, $returnItem['id'], min(1, (int) $returnItem['quantity'])]);
+        $insertReturnHistory->execute([$returnId, 'pending', 'Khách gửi yêu cầu đổi trả.', null, $requestedAt]);
+        if ($status !== 'pending') {
+            $insertReturnHistory->execute([$returnId, $status, 'Quản trị viên cập nhật trạng thái mẫu.', $adminId, $decidedAt]);
+        }
+    }
+
+    $insertDeliveryFailure = $pdo->prepare(
+        'INSERT INTO delivery_failures
+            (order_id, user_id, phone_norm, address_key, reason, note, counts_against_customer, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?)'
+    );
+    $findFailureOrder = $pdo->prepare(
+        'SELECT user_id, recipient_phone, shipping_address
+         FROM orders WHERE id = ?'
+    );
+    $insertFailedStatus = $pdo->prepare(
+        'INSERT INTO order_status_history (order_id, status, note, changed_by, created_at)
+         VALUES (?, "delivery_failed", ?, ?, ?)'
+    );
+    foreach ([[5, 'customer_refused'], [15, 'unreachable']] as $index => [$orderIndex, $reason]) {
+        $orderId = $createdOrders[$orderIndex];
+        $findFailureOrder->execute([$orderId]);
+        $failureOrder = $findFailureOrder->fetch();
+        if (!$failureOrder) {
+            throw new RuntimeException('Không tìm thấy đơn mẫu để ghi nhận giao hàng thất bại.');
+        }
+        $pdo->prepare("UPDATE orders SET status = 'delivery_failed' WHERE id = ?")->execute([$orderId]);
+        $failedAt = $now->modify('-' . ($index + 1) . ' days')->format('Y-m-d H:i:s');
+        $phone = preg_replace('/\D+/', '', (string) $failureOrder['recipient_phone']) ?? '';
+        $addressKey = hash('sha256', mb_strtolower(trim((string) $failureOrder['shipping_address']), 'UTF-8'));
+        $insertDeliveryFailure->execute([
+            $orderId, $failureOrder['user_id'], $phone, $addressKey, $reason,
+            'Lần giao thất bại mẫu để kiểm tra chính sách COD.', $failedAt,
+        ]);
+        $insertFailedStatus->execute([$orderId, 'Đơn mẫu giao không thành công.', $adminId, $failedAt]);
+    }
+
     $pages = [
         ['demo-gioi-thieu', 'Giới thiệu Nông Sản Sạch', '<p>Nông Sản Sạch kết nối người tiêu dùng với nông trại và hợp tác xã, ưu tiên nguồn gốc rõ ràng, mùa vụ minh bạch và đóng gói phù hợp.</p>'],
         ['demo-chinh-sach', 'Chính sách mua hàng', '<p>Đơn hàng được xác nhận qua hệ thống. Khách hàng kiểm tra sản phẩm khi nhận và liên hệ trong 24 giờ nếu có vấn đề về số lượng hoặc chất lượng.</p>'],
@@ -338,9 +507,9 @@ function loadCommerceSampleData(PDO $pdo, bool $remove = false): void
         $insertPage->execute([$page[1], $page[0], $page[2], $now->format('Y-m-d H:i:s')]);
     }
     $banners = [
-        ['[DEMO] Mùa rau củ tươi', 'Rau củ theo mùa, giao nhanh trong ngày.', '/img/banners/2.jpg', 'Xem rau củ', '/san-pham?category=rau-cu'],
-        ['[DEMO] Trái cây miền nhiệt đới', 'Chọn trái cây từ vùng trồng có thông tin truy xuất.', '/img/banners/4.jpg', 'Khám phá trái cây', '/san-pham?category=trai-cay'],
-        ['[DEMO] Ưu đãi cuối tuần', 'Mã giảm giá dành cho đơn hàng đủ điều kiện.', '/img/banners/5.jpg', 'Xem ưu đãi', '/flash-sale'],
+        ['[DEMO] Mùa rau củ tươi', 'Rau củ theo mùa, giao nhanh trong ngày.', '/img/banners/banner-2.svg', 'Xem rau củ', '/san-pham?category=rau-cu'],
+        ['[DEMO] Trái cây miền nhiệt đới', 'Chọn trái cây từ vùng trồng có thông tin truy xuất.', '/img/banners/banner-4.svg', 'Khám phá trái cây', '/san-pham?category=trai-cay'],
+        ['[DEMO] Ưu đãi cuối tuần', 'Mã giảm giá dành cho đơn hàng đủ điều kiện.', '/img/banners/banner-5.svg', 'Xem ưu đãi', '/flash-sale'],
     ];
     $insertBanner = $pdo->prepare('INSERT INTO banners (title, description, image_url, button_label, link_url, sort_order, status) VALUES (?, ?, ?, ?, ?, ?, "active")');
     foreach ($banners as $index => $banner) {

@@ -3,7 +3,13 @@ SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS audit_logs;
 DROP TABLE IF EXISTS notifications;
+DROP TABLE IF EXISTS customer_mission_rewards;
+DROP TABLE IF EXISTS customer_referrals;
+DROP TABLE IF EXISTS customer_referral_codes;
 DROP TABLE IF EXISTS contacts;
+DROP TABLE IF EXISTS support_messages;
+DROP TABLE IF EXISTS support_tickets;
+DROP TABLE IF EXISTS faq_items;
 DROP TABLE IF EXISTS pages;
 DROP TABLE IF EXISTS banners;
 DROP TABLE IF EXISTS wishlists;
@@ -14,8 +20,10 @@ DROP TABLE IF EXISTS flash_sale_items;
 DROP TABLE IF EXISTS flash_sales;
 DROP TABLE IF EXISTS voucher_products;
 DROP TABLE IF EXISTS voucher_categories;
+DROP TABLE IF EXISTS user_vouchers;
 DROP TABLE IF EXISTS voucher_usages;
 DROP TABLE IF EXISTS vouchers;
+DROP TABLE IF EXISTS cod_waivers;
 DROP TABLE IF EXISTS payments;
 DROP TABLE IF EXISTS order_status_history;
 DROP TABLE IF EXISTS order_items;
@@ -36,7 +44,11 @@ DROP TABLE IF EXISTS product_images;
 DROP TABLE IF EXISTS products;
 DROP TABLE IF EXISTS farms;
 DROP TABLE IF EXISTS shipping_fees;
+DROP TABLE IF EXISTS region_aliases;
 DROP TABLE IF EXISTS email_verifications;
+DROP TABLE IF EXISTS password_reset_otps;
+DROP TABLE IF EXISTS registration_email_otps;
+DROP TABLE IF EXISTS registration_otp_migration_state;
 DROP TABLE IF EXISTS password_resets;
 DROP TABLE IF EXISTS login_attempts;
 DROP TABLE IF EXISTS addresses;
@@ -105,6 +117,34 @@ CREATE TABLE email_verifications (
     CONSTRAINT fk_email_verifications_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE registration_email_otps (
+    user_id BIGINT UNSIGNED NOT NULL,
+    otp_hash VARCHAR(255) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    last_sent_at DATETIME NOT NULL,
+    PRIMARY KEY (user_id),
+    KEY idx_registration_email_otps_expiry (expires_at),
+    CONSTRAINT fk_registration_email_otps_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE password_reset_otps (
+    user_id BIGINT UNSIGNED NOT NULL,
+    otp_hash VARCHAR(255) NOT NULL,
+    expires_at DATETIME NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    last_sent_at DATETIME NOT NULL,
+    PRIMARY KEY (user_id),
+    KEY idx_password_reset_otps_expiry (expires_at),
+    CONSTRAINT fk_password_reset_otps_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE registration_otp_migration_state (
+    migration_key VARCHAR(80) NOT NULL,
+    existing_user_max_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (migration_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE login_attempts (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     email_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
@@ -124,11 +164,22 @@ CREATE TABLE regions (
     level TINYINT UNSIGNED NOT NULL COMMENT '1 = miền, 2 = vùng/tỉnh',
     slug VARCHAR(140) NOT NULL,
     description TEXT DEFAULT NULL,
+    image_path VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     UNIQUE KEY uq_regions_slug (slug),
     KEY idx_regions_parent (parent_id),
     CONSTRAINT fk_regions_parent FOREIGN KEY (parent_id) REFERENCES regions (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE region_aliases (
+    legacy_region_id BIGINT UNSIGNED NOT NULL,
+    region_id BIGINT UNSIGNED NOT NULL,
+    legacy_name VARCHAR(120) NOT NULL,
+    PRIMARY KEY (legacy_region_id),
+    KEY idx_region_aliases_region (region_id),
+    CONSTRAINT fk_region_aliases_legacy FOREIGN KEY (legacy_region_id) REFERENCES regions (id) ON DELETE CASCADE,
+    CONSTRAINT fk_region_aliases_current FOREIGN KEY (region_id) REFERENCES regions (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 ALTER TABLE addresses
@@ -140,6 +191,7 @@ CREATE TABLE categories (
     name VARCHAR(120) NOT NULL,
     slug VARCHAR(140) NOT NULL,
     description TEXT DEFAULT NULL,
+    image_path VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL DEFAULT NULL,
     sort_order INT NOT NULL DEFAULT 0,
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
@@ -181,6 +233,9 @@ CREATE TABLE products (
     slug VARCHAR(220) NOT NULL,
     sku VARCHAR(80) NOT NULL,
     unit VARCHAR(40) NOT NULL,
+    sale_unit VARCHAR(30) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+    pack_size DECIMAL(10,2) DEFAULT NULL,
+    pack_size_unit VARCHAR(5) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci DEFAULT NULL,
     price DECIMAL(12,2) UNSIGNED NOT NULL,
     sale_price DECIMAL(12,2) UNSIGNED DEFAULT NULL,
     suggested_shelf_life_days SMALLINT UNSIGNED DEFAULT NULL,
@@ -411,7 +466,7 @@ CREATE TABLE orders (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     user_id BIGINT UNSIGNED NOT NULL,
     order_no VARCHAR(80) NOT NULL,
-    status ENUM('pending','confirmed','processing','shipping','completed','cancelled','refunded') NOT NULL DEFAULT 'pending',
+    status ENUM('pending','confirmed','processing','shipping','completed','cancelled','refunded','delivery_failed') NOT NULL DEFAULT 'pending',
     payment_status ENUM('unpaid','pending','paid','failed','refunded') NOT NULL DEFAULT 'unpaid',
     recipient_name VARCHAR(150) NOT NULL,
     recipient_phone VARCHAR(30) NOT NULL,
@@ -439,6 +494,35 @@ CREATE TABLE orders (
     CONSTRAINT fk_orders_region FOREIGN KEY (region_id) REFERENCES regions (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE support_tickets (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    order_id BIGINT UNSIGNED DEFAULT NULL,
+    subject VARCHAR(150) NOT NULL,
+    category ENUM('don_hang','san_pham','thanh_toan','giao_hang','khac') NOT NULL,
+    status ENUM('open','answered','closed') NOT NULL DEFAULT 'open',
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    closed_at DATETIME DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_support_tickets_user_status_updated (user_id, status, updated_at),
+    KEY idx_support_tickets_order (order_id),
+    CONSTRAINT fk_support_tickets_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_support_tickets_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE support_messages (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    ticket_id BIGINT UNSIGNED NOT NULL,
+    sender_type ENUM('customer','admin') NOT NULL,
+    sender_id BIGINT UNSIGNED NOT NULL,
+    body TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_support_messages_ticket_created (ticket_id, created_at),
+    CONSTRAINT fk_support_messages_ticket FOREIGN KEY (ticket_id) REFERENCES support_tickets (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE order_items (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
@@ -461,6 +545,67 @@ CREATE TABLE order_items (
     CONSTRAINT fk_order_items_batch FOREIGN KEY (batch_id) REFERENCES product_batches (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE order_returns (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    reason_code ENUM('damaged','wrong_product','missing_items','quality','other') NOT NULL,
+    description TEXT NOT NULL,
+    status ENUM('pending','approved','rejected','refunded','cancelled') NOT NULL DEFAULT 'pending',
+    resolution ENUM('refund','replace','none') DEFAULT NULL,
+    refund_amount DECIMAL(12,2) DEFAULT NULL,
+    restock TINYINT(1) NOT NULL DEFAULT 0,
+    admin_note TEXT DEFAULT NULL,
+    requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decided_at DATETIME DEFAULT NULL,
+    decided_by BIGINT UNSIGNED DEFAULT NULL,
+    refunded_at DATETIME DEFAULT NULL,
+    refund_reference VARCHAR(150) DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_order_returns_order_status (order_id, status),
+    KEY idx_order_returns_user_status_requested (user_id, status, requested_at),
+    KEY idx_order_returns_status_requested (status, requested_at),
+    KEY idx_order_returns_refunded_at (refunded_at),
+    CONSTRAINT fk_order_returns_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_returns_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_returns_decided_by FOREIGN KEY (decided_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE order_return_items (
+    return_id BIGINT UNSIGNED NOT NULL,
+    order_item_id BIGINT UNSIGNED NOT NULL,
+    quantity INT UNSIGNED NOT NULL,
+    PRIMARY KEY (return_id, order_item_id),
+    KEY idx_order_return_items_order_item (order_item_id),
+    CONSTRAINT fk_order_return_items_return FOREIGN KEY (return_id) REFERENCES order_returns (id) ON DELETE CASCADE,
+    CONSTRAINT fk_order_return_items_order_item FOREIGN KEY (order_item_id) REFERENCES order_items (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE order_return_images (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    return_id BIGINT UNSIGNED NOT NULL,
+    path VARCHAR(255) NOT NULL,
+    original_name VARCHAR(255) NOT NULL,
+    size INT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_order_return_images_return (return_id, id),
+    CONSTRAINT fk_order_return_images_return FOREIGN KEY (return_id) REFERENCES order_returns (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE order_return_history (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    return_id BIGINT UNSIGNED NOT NULL,
+    status ENUM('pending','approved','rejected','refunded','cancelled') NOT NULL,
+    note VARCHAR(1000) DEFAULT NULL,
+    changed_by BIGINT UNSIGNED DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_order_return_history_return_created (return_id, created_at, id),
+    CONSTRAINT fk_order_return_history_return FOREIGN KEY (return_id) REFERENCES order_returns (id) ON DELETE CASCADE,
+    CONSTRAINT fk_order_return_history_user FOREIGN KEY (changed_by) REFERENCES users (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE stock_reservations (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
@@ -479,7 +624,7 @@ CREATE TABLE stock_reservations (
 CREATE TABLE order_status_history (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
-    status ENUM('pending','confirmed','processing','shipping','completed','cancelled','refunded') NOT NULL,
+    status ENUM('pending','confirmed','processing','shipping','completed','cancelled','refunded','delivery_failed') NOT NULL,
     note VARCHAR(500) DEFAULT NULL,
     changed_by BIGINT UNSIGNED DEFAULT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -495,6 +640,9 @@ CREATE TABLE payments (
     method ENUM('cod','bank_transfer','online','vnpay') NOT NULL,
     amount DECIMAL(12,2) UNSIGNED NOT NULL,
     status ENUM('pending','paid','failed','refunded') NOT NULL DEFAULT 'pending',
+    refund_required TINYINT(1) NOT NULL DEFAULT 0,
+    refund_reference VARCHAR(150) DEFAULT NULL,
+    refunded_at DATETIME DEFAULT NULL,
     transaction_ref VARCHAR(150) DEFAULT NULL,
     paid_at DATETIME DEFAULT NULL,
     raw_response JSON DEFAULT NULL,
@@ -505,6 +653,39 @@ CREATE TABLE payments (
     KEY idx_payments_transaction_ref (transaction_ref),
     KEY idx_payments_method_status_created (method, status, created_at),
     CONSTRAINT fk_payments_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE delivery_failures (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    phone_norm VARCHAR(30) NOT NULL,
+    address_key CHAR(64) NOT NULL,
+    reason ENUM('customer_refused','unreachable','wrong_address','other') NOT NULL,
+    note VARCHAR(500) DEFAULT NULL,
+    counts_against_customer TINYINT(1) NOT NULL DEFAULT 0,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_delivery_failures_order (order_id),
+    KEY idx_delivery_failures_user_counts_created (user_id, counts_against_customer, created_at),
+    KEY idx_delivery_failures_phone_counts_created (phone_norm, counts_against_customer, created_at),
+    KEY idx_delivery_failures_address_counts_created (address_key, counts_against_customer, created_at),
+    KEY idx_delivery_failures_reason_created (reason, created_at),
+    CONSTRAINT fk_delivery_failures_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE CASCADE,
+    CONSTRAINT fk_delivery_failures_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE cod_waivers (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    type ENUM('user','phone','address') NOT NULL,
+    value VARCHAR(190) NOT NULL,
+    reason VARCHAR(450) NOT NULL,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_cod_waivers_identity_created (type, value, created_at),
+    KEY idx_cod_waivers_created (created_at),
+    CONSTRAINT fk_cod_waivers_admin FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE shipping_fees (
@@ -532,6 +713,9 @@ CREATE TABLE vouchers (
     starts_at DATETIME NOT NULL,
     ends_at DATETIME NOT NULL,
     status ENUM('active','inactive') NOT NULL DEFAULT 'active',
+    audience ENUM('code','public','targeted') NOT NULL DEFAULT 'code',
+    auto_rule ENUM('none','welcome','first_delivered_order') NOT NULL DEFAULT 'none',
+    valid_days_after_grant INT DEFAULT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_vouchers_code (code),
     KEY idx_vouchers_status_dates (status, starts_at, ends_at)
@@ -554,6 +738,67 @@ CREATE TABLE voucher_usages (
     CONSTRAINT fk_voucher_usages_voucher FOREIGN KEY (voucher_id) REFERENCES vouchers (id) ON DELETE RESTRICT,
     CONSTRAINT fk_voucher_usages_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE RESTRICT,
     CONSTRAINT fk_voucher_usages_order FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE user_vouchers (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    voucher_id BIGINT UNSIGNED NOT NULL,
+    source ENUM('welcome','first_order','claimed','admin_gift','review_reward','monthly_milestone','referral') NOT NULL,
+    granted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME DEFAULT NULL,
+    used_order_id BIGINT UNSIGNED DEFAULT NULL,
+    used_at DATETIME DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_user_vouchers_user_voucher (user_id, voucher_id),
+    KEY idx_user_vouchers_voucher (voucher_id),
+    KEY idx_user_vouchers_used_order (used_order_id),
+    KEY idx_user_vouchers_user_expiry (user_id, expires_at),
+    CONSTRAINT fk_user_vouchers_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_user_vouchers_voucher FOREIGN KEY (voucher_id) REFERENCES vouchers (id) ON DELETE CASCADE,
+    CONSTRAINT fk_user_vouchers_used_order FOREIGN KEY (used_order_id) REFERENCES orders (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE customer_referral_codes (
+    user_id BIGINT UNSIGNED NOT NULL,
+    code VARCHAR(16) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id),
+    UNIQUE KEY uq_customer_referral_codes_code (code),
+    CONSTRAINT fk_customer_referral_codes_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE customer_referrals (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    referrer_user_id BIGINT UNSIGNED NOT NULL,
+    referred_user_id BIGINT UNSIGNED NOT NULL,
+    referral_code VARCHAR(16) NOT NULL,
+    status ENUM('pending','rewarded') NOT NULL DEFAULT 'pending',
+    qualifying_order_id BIGINT UNSIGNED DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    rewarded_at DATETIME DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_customer_referrals_referred (referred_user_id),
+    UNIQUE KEY uq_customer_referrals_order (qualifying_order_id),
+    KEY idx_customer_referrals_referrer_status (referrer_user_id, status, created_at),
+    CONSTRAINT fk_customer_referrals_referrer FOREIGN KEY (referrer_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_customer_referrals_referred FOREIGN KEY (referred_user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_customer_referrals_order FOREIGN KEY (qualifying_order_id) REFERENCES orders (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE customer_mission_rewards (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    user_id BIGINT UNSIGNED NOT NULL,
+    mission_code ENUM('review','monthly_spend','referral') NOT NULL,
+    reference_key VARCHAR(120) NOT NULL,
+    voucher_id BIGINT UNSIGNED DEFAULT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_customer_mission_reward (user_id, mission_code, reference_key),
+    UNIQUE KEY uq_customer_mission_reward_voucher (voucher_id),
+    KEY idx_customer_mission_rewards_user_mission (user_id, mission_code, created_at),
+    CONSTRAINT fk_customer_mission_rewards_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fk_customer_mission_rewards_voucher FOREIGN KEY (voucher_id) REFERENCES vouchers (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE voucher_categories (
@@ -688,6 +933,20 @@ CREATE TABLE pages (
     PRIMARY KEY (id),
     UNIQUE KEY uq_pages_slug (slug),
     KEY idx_pages_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE faq_items (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    category VARCHAR(60) NOT NULL,
+    question VARCHAR(255) NOT NULL,
+    answer TEXT NOT NULL,
+    sort_order INT UNSIGNED NOT NULL DEFAULT 0,
+    is_active TINYINT(1) NOT NULL DEFAULT 1,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_faq_items_active_order (is_active, sort_order, id),
+    KEY idx_faq_items_category_active_order (category, is_active, sort_order, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE contacts (

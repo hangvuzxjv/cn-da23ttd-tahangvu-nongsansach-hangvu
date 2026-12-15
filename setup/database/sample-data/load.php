@@ -9,6 +9,12 @@ if (PHP_SAPI !== 'cli') {
 $root = dirname(__DIR__, 3);
 $config = require $root . '/scr/backend/config/config.php';
 $db = $config['database'];
+$host = strtolower(trim((string) ($db['host'] ?? '')));
+if (!in_array($host, ['localhost', '127.0.0.1', '::1'], true)
+    || empty($config['app']['debug'])) {
+    throw new RuntimeException('Chỉ được nạp dữ liệu mẫu trên máy local khi bật chế độ debug.');
+}
+
 $pdo = new PDO(
     sprintf('mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4', $db['host'], $db['port'], $db['name']),
     $db['username'],

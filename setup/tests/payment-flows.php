@@ -16,15 +16,26 @@ $testPaymentConfig = [
 function paymentTestCustomer(PDO $database, int $regionId, int $productId, int $quantity): array
 {
     $email = 'payment-test-' . bin2hex(random_bytes(6)) . '@example.test';
+    $phone = '09' . random_int(10000000, 99999999);
+    $addressLine = 'Payment test address ' . bin2hex(random_bytes(6));
     $database->prepare(
         "INSERT INTO users (name, email, phone, password, role, status)
-         VALUES ('Payment Test', :email, '0900000000', :password, 'customer', 'active')"
-    )->execute(['email' => $email, 'password' => password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT)]);
+         VALUES ('Payment Test', :email, :phone, :password, 'customer', 'active')"
+    )->execute([
+        'email' => $email,
+        'phone' => $phone,
+        'password' => password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT),
+    ]);
     $userId = (int) $database->lastInsertId();
     $database->prepare(
         "INSERT INTO addresses (user_id, recipient_name, phone, region_id, address_line, ward, is_default)
-         VALUES (:user_id, 'Payment Test', '0900000000', :region_id, 'Payment test address', 'Test ward', 1)"
-    )->execute(['user_id' => $userId, 'region_id' => $regionId]);
+         VALUES (:user_id, 'Payment Test', :phone, :region_id, :address_line, 'Test ward', 1)"
+    )->execute([
+        'user_id' => $userId,
+        'phone' => $phone,
+        'region_id' => $regionId,
+        'address_line' => $addressLine,
+    ]);
     $addressId = (int) $database->lastInsertId();
     $database->prepare("INSERT INTO carts (user_id, status) VALUES (:user_id, 'active')")->execute(['user_id' => $userId]);
     $cartId = (int) $database->lastInsertId();
@@ -95,6 +106,51 @@ function signPaymentTestCallback(array $parameters, string $secret): array
     return $parameters;
 }
 
+function paymentTestReceivedTotals(PDO $database): array
+{
+    $today = PaymentRevenueService::today();
+    $dashboard = (new ReportService($database))->dashboard();
+    $report = (new ReportService($database))->report('revenue', $today, $today, 1, 10000);
+    $reportTotal = array_sum(array_map(
+        static fn (array $row): float => (float) $row['revenue'],
+        $report['rows']
+    ));
+    $paymentPageTotal = array_sum(array_map(
+        static fn (array $row): float => (float) $row['received_today'],
+        (new PaymentRevenueService($database))->totalsByMethod()
+    ));
+    $dashboardTotal = (float) $dashboard['revenue']['today'];
+    if (abs($dashboardTotal - $reportTotal) > 0.001 || abs($dashboardTotal - $paymentPageTotal) > 0.001) {
+        throw new RuntimeException('Dashboard, daily report, and payment-page totals do not match.');
+    }
+    return ['dashboard' => $dashboardTotal, 'report' => $reportTotal, 'payment_page' => $paymentPageTotal];
+}
+
+function paymentTestMailCount(PDO $database, string $type, int $orderId): int
+{
+    $query = $database->prepare(
+        "SELECT COUNT(*) FROM mail_outbox
+         WHERE JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.type')) = :type
+           AND CAST(JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.order_id')) AS UNSIGNED) = :order_id"
+    );
+    $query->execute(['type' => $type, 'order_id' => $orderId]);
+    return (int) $query->fetchColumn();
+}
+
+function paymentTestNotificationCount(PDO $database, int $userId, string $sourceType, int $sourceId, ?string $title = null): int
+{
+    $sql = 'SELECT COUNT(*) FROM notifications
+            WHERE user_id = :user_id AND source_type = :source_type AND source_id = :source_id';
+    $parameters = ['user_id' => $userId, 'source_type' => $sourceType, 'source_id' => $sourceId];
+    if ($title !== null) {
+        $sql .= ' AND title = :title';
+        $parameters['title'] = $title;
+    }
+    $query = $database->prepare($sql);
+    $query->execute($parameters);
+    return (int) $query->fetchColumn();
+}
+
 function startPaymentRaceWorker(int $userId, int $addressId, string $token): array
 {
     $process = proc_open(
@@ -155,6 +211,29 @@ $database->prepare(
     "INSERT INTO settings (setting_key, setting_value, description) VALUES ('online_payment_hold_minutes', '30', 'test')
      ON DUPLICATE KEY UPDATE setting_value = '30'"
 )->execute();
+foreach ([
+    'payment_vietqr_enabled' => '1',
+    'payment_cod_enabled' => '1',
+    'vietqr_bank_bin' => '970415',
+    'vietqr_account_number' => '1234567890',
+    'vietqr_account_name' => 'NGUYEN VAN A',
+] as $settingKey => $settingValue) {
+    $database->prepare(
+        'INSERT INTO settings (setting_key, setting_value, description)
+         VALUES (:key, :value, \'test\')
+         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+    )->execute(['key' => $settingKey, 'value' => $settingValue]);
+}
+$adminEmail = 'payment-admin-' . bin2hex(random_bytes(6)) . '@example.test';
+$database->prepare(
+    "INSERT INTO users (name, email, phone, password, role, status)
+     VALUES ('Payment Admin', :email, :phone, :password, 'admin', 'active')"
+)->execute([
+    'email' => $adminEmail,
+    'phone' => '091' . random_int(10000000, 99999999),
+    'password' => password_hash(bin2hex(random_bytes(16)), PASSWORD_BCRYPT),
+]);
+$adminId = (int) $database->lastInsertId();
 
 $product = paymentTestProduct($database, 8);
 $customer = paymentTestCustomer($database, $regionId, $product['product_id'], 1);
@@ -164,6 +243,7 @@ $quote = (new PricingService($database))->quote([[
     'quantity' => 1,
     'unit_price' => $product['price'],
 ]], $regionId, null, $customer['user_id']);
+$dashboardBeforeOnlineOrder = (new ReportService($database))->dashboard();
 $order = (new OrderService($database, $testPaymentConfig))->place($customer['user_id'], [
     'idempotency_token' => $customer['token'],
     'address_id' => $customer['address_id'],
@@ -178,6 +258,32 @@ $payment = $paymentQuery->fetch();
 $quotedTotal = PricingService::moneyToVnd((string) $quote['total']);
 if (PricingService::moneyToVnd((string) $orderRow['total_amount']) !== $quotedTotal) {
     throw new RuntimeException('Online order total does not match the PricingService quote.');
+}
+$placedNotification = $database->prepare(
+    "SELECT n.title, n.message
+     FROM notifications n JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status' AND h.order_id = :order_id
+     ORDER BY n.id DESC LIMIT 1"
+);
+$placedNotification->execute(['user_id' => $customer['user_id'], 'order_id' => $order['id']]);
+$placedNotice = $placedNotification->fetch();
+$pendingDashboard = (new ReportService($database))->dashboard();
+$prematureSuccess = $database->prepare(
+    "SELECT COUNT(*) FROM notifications n
+     JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status'
+       AND h.order_id = :order_id AND n.title = 'Đặt hàng thành công'"
+);
+$prematureSuccess->execute(['user_id' => $customer['user_id'], 'order_id' => $order['id']]);
+if (!$placedNotice || $placedNotice['title'] !== 'Đơn hàng đang chờ thanh toán'
+    || !str_contains($placedNotice['message'], 'VNPay')
+    || !str_contains($placedNotice['message'], '30 phút')
+    || (int) $prematureSuccess->fetchColumn() !== 0
+    || paymentTestMailCount($database, 'paid_order_confirmation', (int) $order['id']) !== 0
+    || paymentTestNotificationCount($database, (int) $adminId, 'admin_new_order', (int) $order['id']) !== 0
+    || $pendingDashboard['pendingOrders'] !== $dashboardBeforeOnlineOrder['pendingOrders']
+    || $pendingDashboard['pendingPaymentOrders'] !== $dashboardBeforeOnlineOrder['pendingPaymentOrders'] + 1) {
+    throw new RuntimeException('A newly placed VNPay order was announced as successful or counted as actionable.');
 }
 
 $service = new PaymentService($database, $testPaymentConfig);
@@ -269,20 +375,80 @@ $failedAttemptCallback = $urlCallback;
 $failedAttemptCallback['vnp_ResponseCode'] = '24';
 $failedAttemptCallback['vnp_TransactionStatus'] = '24';
 $failedAttemptCallback = signPaymentTestCallback($failedAttemptCallback, 'test-only-secret');
+$receivedBeforeFailures = paymentTestReceivedTotals($database);
 $failedAttemptResult = $service->handleVnpay($failedAttemptCallback);
 if (($failedAttemptResult['success'] ?? true) !== false) {
     throw new RuntimeException('VNPay declined attempt was not recorded as failed.');
 }
-$validCallback = signPaymentTestCallback($urlCallback, 'test-only-secret');
+$failedPaymentState = $database->prepare('SELECT status FROM payments WHERE transaction_ref = :reference');
+$failedPaymentState->execute(['reference' => $firstAttemptParameters['vnp_TxnRef']]);
+if ($failedPaymentState->fetchColumn() !== 'failed') {
+    throw new RuntimeException('VNPay cancellation did not leave the original attempt failed.');
+}
+$failedPaymentIdQuery = $database->prepare('SELECT id FROM payments WHERE transaction_ref = :reference');
+$failedPaymentIdQuery->execute(['reference' => $firstAttemptParameters['vnp_TxnRef']]);
+$failedPaymentId = (int) $failedPaymentIdQuery->fetchColumn();
+$failureNotice = $database->prepare(
+    "SELECT title, message, link_url FROM notifications
+     WHERE user_id = :user_id AND source_type = 'payment_failure' AND source_id = :payment_id"
+);
+$failureNotice->execute(['user_id' => $customer['user_id'], 'payment_id' => $failedPaymentId]);
+$failureNoticeRow = $failureNotice->fetch();
+if (!$failureNoticeRow || $failureNoticeRow['title'] !== 'Thanh toán chưa hoàn tất'
+    || !str_contains($failureNoticeRow['message'], 'chưa hoàn tất')
+    || !str_contains($failureNoticeRow['link_url'], (string) $order['id'])) {
+    throw new RuntimeException('VNPay cancellation did not notify the customer with a retry link.');
+}
+$failedAttemptReplay = signPaymentTestCallback($urlCallback, 'test-only-secret');
+$failedAttemptReplay = $service->handleVnpay($failedAttemptReplay);
+if (($failedAttemptReplay['success'] ?? true) !== false
+    || paymentTestReceivedTotals($database) !== $receivedBeforeFailures
+    || paymentTestNotificationCount($database, (int) $customer['user_id'], 'payment_failure', $failedPaymentId) !== 1) {
+    throw new RuntimeException('A successful duplicate callback revived a cancelled attempt or changed received totals.');
+}
+$secondFailedCallback = array_replace($urlCallback, [
+    'vnp_TxnRef' => (string) $gatewayParameters['vnp_TxnRef'],
+    'vnp_ResponseCode' => '51',
+    'vnp_TransactionStatus' => '51',
+]);
+$secondFailedCallback = signPaymentTestCallback($secondFailedCallback, 'test-only-secret');
+if (($service->handleVnpay($secondFailedCallback)['success'] ?? true) !== false
+    || paymentTestReceivedTotals($database) !== $receivedBeforeFailures) {
+    throw new RuntimeException('A VNPay error response changed received totals.');
+}
+$orderQuery->execute(['id' => $order['id']]);
+$failedOrderState = $orderQuery->fetch();
+$heldInventory = $database->prepare(
+    "SELECT COUNT(*) FROM stock_reservations
+     WHERE order_id = :id AND status = 'reserved' AND expires_at > NOW()"
+);
+$heldInventory->execute(['id' => $order['id']]);
+if ($failedOrderState['status'] !== 'pending' || $failedOrderState['payment_status'] !== 'pending'
+    || (int) $heldInventory->fetchColumn() < 1) {
+    throw new RuntimeException('A declined VNPay attempt changed the order state or released its live reservation.');
+}
+$thirdGatewayUrl = $service->createVnpayAttempt((int) $order['id'], (int) $customer['user_id']);
+$thirdGatewayParts = parse_url($thirdGatewayUrl);
+if ($thirdGatewayParts === false) {
+    throw new RuntimeException('VNPay generated an invalid retry URL.');
+}
+parse_str((string) ($thirdGatewayParts['query'] ?? ''), $thirdGatewayParameters);
+$validCallback = array_replace($urlCallback, [
+    'vnp_TxnRef' => (string) $thirdGatewayParameters['vnp_TxnRef'],
+    'vnp_TransactionNo' => (string) random_int(10000000, 99999999),
+    'vnp_BankTranNo' => 'VNP' . random_int(10000000, 99999999),
+    'vnp_PayDate' => date('YmdHis'),
+]);
+$validCallback = signPaymentTestCallback($validCallback, 'test-only-secret');
 $movementCount = $database->prepare(
     "SELECT COUNT(*) FROM inventory_movements WHERE reference_type = 'order' AND reference_id = :id AND movement_type = 'out'"
 );
 $movementCount->execute(['id' => $order['id']]);
 $movementCountBefore = (int) $movementCount->fetchColumn();
-$firstCallback = $service->handleVnpay($validCallback);
+$firstCallback = $service->handleVnpay($validCallback, 'return');
 $movementCount->execute(['id' => $order['id']]);
 $movementCountAfterFirst = (int) $movementCount->fetchColumn();
-$secondCallback = $service->handleVnpay($validCallback);
+$secondCallback = $service->handleVnpay($validCallback, 'return');
 $laterAttemptCallback = array_replace($urlCallback, [
     'vnp_TxnRef' => (string) $gatewayParameters['vnp_TxnRef'],
     'vnp_TransactionNo' => (string) random_int(10000000, 99999999),
@@ -303,16 +469,168 @@ $attemptCountQuery = $database->prepare(
 );
 $attemptCountQuery->execute(['id' => $order['id']]);
 $attemptCount = (int) $attemptCountQuery->fetchColumn();
+$failedAttemptsQuery = $database->prepare(
+    "SELECT COUNT(*) FROM payments WHERE order_id = :id AND method = 'vnpay' AND status = 'failed'"
+);
+$failedAttemptsQuery->execute(['id' => $order['id']]);
+$failedAttemptCount = (int) $failedAttemptsQuery->fetchColumn();
 $orderQuery->execute(['id' => $order['id']]);
 $paidOrder = $orderQuery->fetch();
-if ($paidPaymentCount !== 1 || $attemptCount !== 2) {
+if ($paidPaymentCount !== 1 || $attemptCount !== 3 || $failedAttemptCount !== 2) {
     throw new RuntimeException('A VNPay order did not record exactly one successful payment.');
 }
 if (($firstCallback['success'] ?? false) !== true || ($secondCallback['success'] ?? false) !== true
-    || ($laterAttemptResult['success'] ?? false) !== true
+    || ($secondCallback['already_paid'] ?? false) !== true
+    || ($laterAttemptResult['success'] ?? true) !== false
     || $movementCountAfterFirst <= $movementCountBefore || $movementCountAfterSecond !== $movementCountAfterFirst
-    || ($paidOrder['payment_status'] ?? null) !== 'paid') {
+    || ($paidOrder['payment_status'] ?? null) !== 'paid'
+    || paymentTestMailCount($database, 'paid_order_confirmation', (int) $order['id']) !== 1
+    || paymentTestNotificationCount($database, (int) $adminId, 'admin_new_order', (int) $order['id']) !== 1) {
     throw new RuntimeException('VNPay callback lifecycle did not complete exactly once.');
+}
+$paidNoticeCount = $database->prepare(
+    "SELECT COUNT(*) FROM notifications n
+     JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status'
+       AND h.order_id = :order_id AND n.title = 'Đặt hàng thành công'"
+);
+$paidNoticeMessage = $database->prepare(
+    "SELECT n.message FROM notifications n
+     JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status'
+       AND h.order_id = :order_id AND n.title = 'Đặt hàng thành công'
+     ORDER BY n.id DESC LIMIT 1"
+);
+$paidNoticeCount->execute(['user_id' => $customer['user_id'], 'order_id' => $order['id']]);
+$paidNoticeMessage->execute(['user_id' => $customer['user_id'], 'order_id' => $order['id']]);
+if ((int) $paidNoticeCount->fetchColumn() !== 1
+    || $paidNoticeMessage->fetchColumn() !== 'Đơn hàng ' . $order['order_no'] . ' đã được thanh toán và xác nhận.') {
+    throw new RuntimeException('Successful VNPay payment did not create exactly one customer success notification.');
+}
+$receivedAfterSuccess = paymentTestReceivedTotals($database);
+if (abs($receivedAfterSuccess['dashboard'] - $receivedBeforeFailures['dashboard'] - $quotedTotal) > 0.001) {
+    throw new RuntimeException('One successful VNPay payment did not increase received totals exactly once.');
+}
+$database->prepare(
+    'UPDATE payments SET created_at = :created_at, paid_at = :paid_at WHERE transaction_ref = :reference'
+)->execute([
+    'created_at' => PaymentRevenueService::today() . ' 12:00:00',
+    'paid_at' => PaymentRevenueService::daysBeforeToday(1) . ' 12:00:00',
+    'reference' => $thirdGatewayParameters['vnp_TxnRef'],
+]);
+$receivedOnPreviousDay = paymentTestReceivedTotals($database);
+if (abs($receivedAfterSuccess['dashboard'] - $receivedOnPreviousDay['dashboard'] - $quotedTotal) > 0.001) {
+    throw new RuntimeException('Daily received totals are not based on paid_at.');
+}
+$failedPaymentState->execute(['reference' => $firstAttemptParameters['vnp_TxnRef']]);
+if ($failedPaymentState->fetchColumn() !== 'failed') {
+    throw new RuntimeException('A declined VNPay transaction was changed back to paid after a later attempt succeeded.');
+}
+$database->prepare(
+    "INSERT INTO payments (order_id, method, amount, status, paid_at)
+     VALUES (:pending_order_id, 'vnpay', 11111, 'pending', :pending_paid_at),
+            (:refunded_order_id, 'vnpay', 22222, 'refunded', :refunded_paid_at)"
+)->execute([
+    'pending_order_id' => $order['id'],
+    'pending_paid_at' => PaymentRevenueService::now(),
+    'refunded_order_id' => $order['id'],
+    'refunded_paid_at' => PaymentRevenueService::now(),
+]);
+if (paymentTestReceivedTotals($database) !== $receivedOnPreviousDay) {
+    throw new RuntimeException('Pending or refunded transactions changed received totals.');
+}
+$vnpayTotalsBeforeRefundRequired = [];
+foreach ((new PaymentRevenueService($database))->totalsByMethod() as $methodTotal) {
+    if ($methodTotal['method'] === 'vnpay') {
+        $vnpayTotalsBeforeRefundRequired = $methodTotal;
+        break;
+    }
+}
+$database->prepare(
+    "UPDATE payments SET refund_required = 1
+     WHERE order_id = :order_id AND method = 'vnpay' AND status = 'paid'"
+)->execute(['order_id' => $order['id']]);
+$vnpayTotalsAfterRefundRequired = [];
+foreach ((new PaymentRevenueService($database))->totalsByMethod() as $methodTotal) {
+    if ($methodTotal['method'] === 'vnpay') {
+        $vnpayTotalsAfterRefundRequired = $methodTotal;
+        break;
+    }
+}
+if (paymentTestReceivedTotals($database) !== $receivedOnPreviousDay
+    || abs((float) $vnpayTotalsAfterRefundRequired['refund_required']
+        - (float) $vnpayTotalsBeforeRefundRequired['refund_required'] - $quotedTotal) > 0.001) {
+    throw new RuntimeException('A paid transaction needing a refund must remain received and show its refund amount separately.');
+}
+
+$vietqrCustomer = paymentTestCustomer($database, $regionId, $product['product_id'], 1);
+$dashboardBeforeVietqrOrder = (new ReportService($database))->dashboard();
+$vietqrOrder = (new OrderService($database, $testPaymentConfig))->place($vietqrCustomer['user_id'], [
+    'idempotency_token' => $vietqrCustomer['token'],
+    'address_id' => $vietqrCustomer['address_id'],
+    'payment_method' => 'bank_transfer',
+]);
+$vietqrPaymentQuery = $database->prepare(
+    "SELECT id, amount FROM payments WHERE order_id = :id AND method = 'bank_transfer' ORDER BY id DESC LIMIT 1"
+);
+$vietqrPaymentQuery->execute(['id' => $vietqrOrder['id']]);
+$vietqrPayment = $vietqrPaymentQuery->fetch();
+$vietqrNoticeQuery = $database->prepare(
+    "SELECT n.title, n.message
+     FROM notifications n JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status' AND h.order_id = :order_id
+     ORDER BY n.id DESC LIMIT 1"
+);
+$vietqrNoticeQuery->execute(['user_id' => $vietqrCustomer['user_id'], 'order_id' => $vietqrOrder['id']]);
+$vietqrNotice = $vietqrNoticeQuery->fetch();
+$pendingDashboard = (new ReportService($database))->dashboard();
+if (!$vietqrNotice || $vietqrNotice['title'] !== 'Đơn hàng đang chờ thanh toán'
+    || !str_contains($vietqrNotice['message'], 'VietQR')
+    || paymentTestMailCount($database, 'paid_order_confirmation', (int) $vietqrOrder['id']) !== 0
+    || paymentTestNotificationCount($database, (int) $adminId, 'admin_new_order', (int) $vietqrOrder['id']) !== 0
+    || $pendingDashboard['pendingOrders'] !== $dashboardBeforeVietqrOrder['pendingOrders']
+    || $pendingDashboard['pendingPaymentOrders'] !== $dashboardBeforeVietqrOrder['pendingPaymentOrders'] + 1) {
+    throw new RuntimeException('A newly placed VietQR order was announced as successful or counted as actionable.');
+}
+$vietqrAmount = PricingService::moneyToVnd((string) $vietqrPayment['amount']);
+$service->confirmBankTransfer((int) $vietqrPayment['id'], $adminId, $vietqrAmount);
+$service->confirmBankTransfer((int) $vietqrPayment['id'], $adminId, $vietqrAmount);
+$paidVietqrNoticeCount = $database->prepare(
+    "SELECT COUNT(*) FROM notifications n
+     JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status'
+       AND h.order_id = :order_id AND n.title = 'Đặt hàng thành công'"
+);
+$paidVietqrNoticeCount->execute(['user_id' => $vietqrCustomer['user_id'], 'order_id' => $vietqrOrder['id']]);
+$paidVietqrDashboard = (new ReportService($database))->dashboard();
+if ((int) $paidVietqrNoticeCount->fetchColumn() !== 1
+    || paymentTestMailCount($database, 'paid_order_confirmation', (int) $vietqrOrder['id']) !== 1
+    || paymentTestNotificationCount($database, (int) $adminId, 'admin_new_order', (int) $vietqrOrder['id']) !== 1
+    || $paidVietqrDashboard['pendingOrders'] !== $dashboardBeforeVietqrOrder['pendingOrders']
+    || $paidVietqrDashboard['pendingPaymentOrders'] !== $dashboardBeforeVietqrOrder['pendingPaymentOrders']) {
+    throw new RuntimeException('Admin-confirmed VietQR payment did not notify and confirm exactly once.');
+}
+
+$codCustomer = paymentTestCustomer($database, $regionId, $product['product_id'], 1);
+$dashboardBeforeCodOrder = (new ReportService($database))->dashboard();
+$codOrder = (new OrderService($database, $testPaymentConfig))->place($codCustomer['user_id'], [
+    'idempotency_token' => $codCustomer['token'],
+    'address_id' => $codCustomer['address_id'],
+    'payment_method' => 'cod',
+]);
+$codNoticeQuery = $database->prepare(
+    "SELECT n.title
+     FROM notifications n JOIN order_status_history h ON h.id = n.source_id
+     WHERE n.user_id = :user_id AND n.source_type = 'order_status' AND h.order_id = :order_id
+     ORDER BY n.id DESC LIMIT 1"
+);
+$codNoticeQuery->execute(['user_id' => $codCustomer['user_id'], 'order_id' => $codOrder['id']]);
+$codDashboard = (new ReportService($database))->dashboard();
+if ($codNoticeQuery->fetchColumn() !== 'Đặt hàng thành công'
+    || paymentTestNotificationCount($database, (int) $adminId, 'admin_new_order', (int) $codOrder['id']) !== 1
+    || $codDashboard['pendingOrders'] !== $dashboardBeforeCodOrder['pendingOrders'] + 1
+    || $codDashboard['pendingPaymentOrders'] !== $dashboardBeforeCodOrder['pendingPaymentOrders']) {
+    throw new RuntimeException('COD order creation did not notify customer/admin or count as actionable.');
 }
 
 $manualCustomer = paymentTestCustomer($database, $regionId, $product['product_id'], 1);
@@ -389,6 +707,12 @@ $expireOrder = (new OrderService($database, $testPaymentConfig))->place($expireC
     'voucher_code' => $voucherCode,
     'payment_method' => 'vnpay',
 ]);
+$expireGatewayUrl = $service->createVnpayAttempt((int) $expireOrder['id'], (int) $expireCustomer['user_id']);
+$expireGatewayParts = parse_url($expireGatewayUrl);
+if ($expireGatewayParts === false) {
+    throw new RuntimeException('VNPay generated an invalid URL for the expiration test.');
+}
+parse_str((string) ($expireGatewayParts['query'] ?? ''), $expireGatewayParameters);
 $database->prepare(
     'UPDATE stock_reservations SET expires_at = DATE_SUB(NOW(), INTERVAL 1 SECOND) WHERE order_id = :id'
 )->execute(['id' => $expireOrder['id']]);
@@ -402,9 +726,36 @@ $voucherUsage = $database->prepare('SELECT used_count FROM vouchers WHERE id = :
 $voucherUsage->execute(['id' => $voucherId]);
 $voucherUsageStatus = $database->prepare('SELECT status FROM voucher_usages WHERE order_id = :id');
 $voucherUsageStatus->execute(['id' => $expireOrder['id']]);
+$lateCallback = $expireGatewayParameters;
+unset($lateCallback['vnp_SecureHash'], $lateCallback['vnp_SecureHashType']);
+$lateCallback = array_replace($lateCallback, [
+    'vnp_ResponseCode' => '00',
+    'vnp_TransactionStatus' => '00',
+    'vnp_TransactionNo' => (string) random_int(10000000, 99999999),
+    'vnp_BankTranNo' => 'VNP' . random_int(10000000, 99999999),
+    'vnp_PayDate' => date('YmdHis'),
+]);
+$lateCallback = signPaymentTestCallback($lateCallback, 'test-only-secret');
+$lateCallbackResult = $service->handleVnpay($lateCallback);
+$expiredPaymentQuery = $database->prepare('SELECT status FROM payments WHERE transaction_ref = :reference');
+$expiredPaymentQuery->execute(['reference' => $expireGatewayParameters['vnp_TxnRef']]);
+$expiredNotificationCount = $database->prepare(
+    "SELECT COUNT(*) FROM notifications
+     WHERE user_id = :user_id AND source_type = 'order_status'
+       AND source_id = (
+           SELECT id FROM order_status_history
+           WHERE order_id = :order_id AND status = 'cancelled'
+           ORDER BY id DESC LIMIT 1
+       )
+       AND title = 'Đơn hàng đã hết hạn giữ hàng'"
+);
+$expiredNotificationCount->execute(['user_id' => $expireCustomer['user_id'], 'order_id' => $expireOrder['id']]);
 if ($expiredStatus['status'] !== 'cancelled' || $expiredStatus['payment_status'] !== 'failed'
     || (int) $reservationQuery->fetchColumn() < 1 || (int) $voucherUsage->fetchColumn() !== 0
-    || $voucherUsageStatus->fetchColumn() !== 'reversed') {
+    || $voucherUsageStatus->fetchColumn() !== 'reversed'
+    || ($lateCallbackResult['success'] ?? true) !== false
+    || $expiredPaymentQuery->fetchColumn() !== 'failed'
+    || (int) $expiredNotificationCount->fetchColumn() !== 1) {
     throw new RuntimeException('Lazy expiration did not cancel the order and release inventory/voucher.');
 }
 

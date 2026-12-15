@@ -18,6 +18,15 @@ erDiagram
         longtext content
         enum status
     }
+    faq_items {
+        bigint id PK
+        varchar category
+        varchar question
+        text answer
+        int sort_order
+        tinyint is_active
+        timestamp updated_at
+    }
     contacts {
         bigint id PK
         varchar email
@@ -35,6 +44,24 @@ erDiagram
         tinyint failed_attempts
         datetime locked_until
     }
+    registration_email_otps {
+        bigint user_id PK, FK
+        varchar otp_hash
+        datetime expires_at
+        tinyint attempts
+        datetime last_sent_at
+    }
+    password_reset_otps {
+        bigint user_id PK, FK
+        varchar otp_hash
+        datetime expires_at
+        tinyint attempts
+        datetime last_sent_at
+    }
+    registration_otp_migration_state {
+        varchar migration_key PK
+        bigint existing_user_max_id
+    }
     regions {
         bigint id PK
         bigint parent_id FK
@@ -42,13 +69,20 @@ erDiagram
         tinyint level
         varchar slug UK
         text description
+        varchar image_path
         tinyint is_active
+    }
+    region_aliases {
+        bigint legacy_region_id PK, FK
+        bigint region_id FK
+        varchar legacy_name
     }
     categories {
         bigint id PK
         bigint parent_id FK
         varchar name
         varchar slug UK
+        varchar image_path
         int sort_order
         tinyint is_active
     }
@@ -59,6 +93,10 @@ erDiagram
         bigint farm_id FK
         varchar slug UK
         varchar sku UK
+        varchar unit
+        varchar sale_unit
+        decimal pack_size
+        varchar pack_size_unit
         decimal price
         decimal sale_price
         varchar short_description
@@ -183,6 +221,42 @@ erDiagram
         enum status
         decimal total_amount
     }
+    delivery_failures {
+        bigint id PK
+        bigint order_id FK
+        bigint user_id FK
+        varchar phone_norm
+        char address_key
+        enum reason
+        varchar note
+        tinyint counts_against_customer
+        timestamp created_at
+    }
+    cod_waivers {
+        bigint id PK
+        enum type
+        varchar value
+        varchar reason
+        bigint created_by FK
+        timestamp created_at
+    }
+    support_tickets {
+        bigint id PK
+        bigint user_id FK
+        bigint order_id FK
+        varchar subject
+        enum category
+        enum status
+        timestamp updated_at
+    }
+    support_messages {
+        bigint id PK
+        bigint ticket_id FK
+        enum sender_type
+        bigint sender_id
+        text body
+        timestamp created_at
+    }
     order_items {
         bigint id PK
         bigint order_id FK
@@ -191,6 +265,38 @@ erDiagram
         decimal unit_price
         int quantity
         decimal line_total
+    }
+    order_returns {
+        bigint id PK
+        bigint order_id FK
+        bigint user_id FK
+        enum reason_code
+        enum status
+        enum resolution
+        decimal refund_amount
+        tinyint restock
+        datetime requested_at
+        datetime refunded_at
+    }
+    order_return_items {
+        bigint return_id PK, FK
+        bigint order_item_id PK, FK
+        int quantity
+    }
+    order_return_images {
+        bigint id PK
+        bigint return_id FK
+        varchar path
+        varchar original_name
+        int size
+    }
+    order_return_history {
+        bigint id PK
+        bigint return_id FK
+        enum status
+        varchar note
+        bigint changed_by FK
+        datetime created_at
     }
     order_status_history {
         bigint id PK
@@ -205,6 +311,9 @@ erDiagram
         enum method
         decimal amount
         enum status
+        tinyint refund_required
+        varchar refund_reference
+        datetime refunded_at
         varchar transaction_ref
         datetime paid_at
         json raw_response
@@ -218,6 +327,40 @@ erDiagram
         int per_user_limit
         int used_count
         enum status
+        enum audience
+        enum auto_rule
+        int valid_days_after_grant
+    }
+    user_vouchers {
+        bigint id PK
+        bigint user_id FK
+        bigint voucher_id FK
+        enum source
+        timestamp granted_at
+        datetime expires_at
+        bigint used_order_id FK
+        datetime used_at
+    }
+    customer_referral_codes {
+        bigint user_id PK, FK
+        varchar code UK
+        timestamp created_at
+    }
+    customer_referrals {
+        bigint id PK
+        bigint referrer_user_id FK
+        bigint referred_user_id FK, UK
+        varchar referral_code
+        enum status
+        bigint qualifying_order_id FK, UK
+        datetime rewarded_at
+    }
+    customer_mission_rewards {
+        bigint id PK
+        bigint user_id FK
+        enum mission_code
+        varchar reference_key
+        bigint voucher_id FK, UK nullable
     }
     voucher_usages {
         bigint id PK
@@ -238,8 +381,11 @@ erDiagram
     users ||--o{ addresses : has
     users ||--o{ password_resets : requests
     users ||--o{ email_verifications : verifies
+    users ||--o| registration_email_otps : confirms
+    users ||--o| password_reset_otps : resets_password
     users ||--o{ carts : owns
     users ||--o{ orders : places
+    users ||--o{ support_tickets : requests
     users ||--o{ reviews : writes
     users ||--o{ wishlists : saves
     users ||--o{ notifications : receives
@@ -247,6 +393,8 @@ erDiagram
     users ||--o{ warehouse_receipts : receives
 
     regions o|--o{ regions : contains
+    regions ||--o{ region_aliases : legacy_region
+    regions ||--o{ region_aliases : current_region
     regions ||--o{ farms : located_in
     regions ||--o{ products : sourced_from
     regions ||--o{ addresses : destination
@@ -278,9 +426,29 @@ erDiagram
     stocktakes ||--|{ stocktake_items : counts
     carts ||--|{ cart_items : contains
     orders ||--|{ order_items : contains
+    orders ||--o{ order_returns : may_have
+    users ||--o{ order_returns : requests
+    order_returns ||--|{ order_return_items : contains
+    order_items ||--o{ order_return_items : returned_from
+    order_returns ||--o{ order_return_images : evidences
+    order_returns ||--o{ order_return_history : tracks
+    orders o|--o{ support_tickets : related_to
+    support_tickets ||--|{ support_messages : contains
     orders ||--o{ order_status_history : changes
     orders ||--o{ payments : paid_by
+    orders ||--o| delivery_failures : may_have
+    users ||--o{ delivery_failures : attributed_to
+    users ||--o{ cod_waivers : administers
     orders ||--o{ voucher_usages : applies
+    users ||--o{ user_vouchers : holds
+    vouchers ||--o{ user_vouchers : granted
+    orders o|--o{ user_vouchers : redeemed_from
+    users ||--o| customer_referral_codes : owns
+    users ||--o{ customer_referrals : refers
+    users ||--o| customer_referrals : joins
+    orders o|--o| customer_referrals : qualifies
+    users ||--o{ customer_mission_rewards : earns
+    vouchers ||--o| customer_mission_rewards : issued_for
     vouchers ||--o{ voucher_categories : scopes
     categories ||--o{ voucher_categories : eligible
     vouchers ||--o{ voucher_products : scopes
@@ -302,14 +470,18 @@ erDiagram
 - `addresses`: địa chỉ nhận hàng gắn với người dùng; giữ tỉnh/vùng tham chiếu để chọn phí vận chuyển.
 - `password_resets`: token băm, hạn sử dụng và trạng thái dùng lại của yêu cầu đặt lại mật khẩu.
 - `email_verifications`: token xác minh email có thời hạn, lưu dạng băm.
+- `registration_email_otps`: mã OTP đăng ký lưu dạng băm, giới hạn thời gian, số lần nhập và khoảng chờ gửi lại.
+- `password_reset_otps`: mã OTP đặt lại mật khẩu lưu dạng băm, giới hạn thời gian, số lần nhập và khoảng chờ gửi lại.
+- `registration_otp_migration_state`: mốc ID giúp migration xác nhận tài khoản cũ an toàn khi chạy lại.
 - `login_attempts`: số lần đăng nhập sai và thời gian khóa theo cặp SHA-256 email/IP; không có khóa ngoại để giữ bộ đếm độc lập với việc tài khoản có tồn tại hay không.
 - `regions`: cây địa lý hai cấp; `parent_id` trỏ tới miền cha và `level` xác định miền hay tỉnh/vùng; có mô tả và trạng thái hiển thị.
+- `region_aliases`: ánh xạ mã và tên tỉnh cũ sang tỉnh/thành hiện hành để tra phí cho địa chỉ lịch sử.
 - `categories`: danh mục nhiều cấp qua `parent_id`.
 - `farms`: nông trại/nhà cung cấp, vùng, địa chỉ, tọa độ, ảnh hồ sơ và giấy chứng nhận, số/ngày hết hạn chứng nhận, trạng thái.
 
 ### Sản phẩm và truy xuất
 
-- `products`: danh mục, nguồn vùng/nông trại, slug/SKU, đơn vị, giá gốc/khuyến mãi, mô tả, hướng dẫn bảo quản, chứng nhận, cờ nổi bật, tồn kho tổng và ngưỡng cảnh báo `min_stock`; `deleted_at` dùng cho xóa mềm. Các index hỗ trợ lọc theo trạng thái, danh mục, vùng, giá và sản phẩm mới/nổi bật.
+- `products`: danh mục, nguồn vùng/nông trại, slug/SKU, đơn vị dự phòng và đơn vị bán/quy cách chuẩn hóa, giá gốc/khuyến mãi, mô tả, hướng dẫn bảo quản, chứng nhận, cờ nổi bật, tồn kho tổng và ngưỡng cảnh báo `min_stock`; `deleted_at` dùng cho xóa mềm. Các index hỗ trợ lọc theo trạng thái, danh mục, vùng, giá và sản phẩm mới/nổi bật.
 - `product_images`: nhiều ảnh cho một sản phẩm, có thứ tự và cờ ảnh chính.
 - `product_batches`: mã lô bất biến và QR token duy nhất; liên kết sản phẩm/nông trại, ngày thu hoạch/đóng gói/hết hạn, số lượng nhập/còn, giá nhập bình quân, kiểm định, trạng thái và lý do thu hồi.
 - `trace_events`: nhật ký theo thứ tự của từng lô: gieo trồng, chăm sóc, thu hoạch, sơ chế, đóng gói và vận chuyển; có mô tả, ngày, địa điểm và ảnh tùy chọn.
@@ -327,14 +499,21 @@ erDiagram
 ### Giỏ hàng và đơn hàng
 
 - `carts`: giỏ theo tài khoản hoặc session khách; `cart_items` lưu sản phẩm/số lượng duy nhất trong mỗi giỏ cùng `price_snapshot` để nhận biết giá đổi. Giá hiển thị và tồn được làm mới từ DB trước khi thanh toán.
-- `orders`: đơn hàng thuộc người dùng, trạng thái thanh toán/đơn, snapshot người nhận/địa chỉ/vùng và tổng tiền tại thời điểm đặt. `idempotency_token` duy nhất theo request ngăn gửi lặp khi người dùng bấm nhiều lần hoặc trình duyệt retry.
+- `orders`: đơn hàng thuộc người dùng, trạng thái thanh toán/đơn (bao gồm `delivery_failed`), snapshot người nhận/địa chỉ/vùng và tổng tiền tại thời điểm đặt. `idempotency_token` duy nhất theo request ngăn gửi lặp khi người dùng bấm nhiều lần hoặc trình duyệt retry.
+- `support_tickets`: phiếu chăm sóc khách hàng thuộc người tạo, có thể liên kết đơn hàng của chính người dùng; loại yêu cầu, trạng thái và thời điểm cập nhật/đóng.
+- `support_messages`: hội thoại theo thời gian của phiếu, phân biệt nội dung khách hàng và quản trị viên; `sender_id` là ID người gửi tương ứng với `sender_type`.
 - `order_items`: snapshot tên, SKU, đơn vị, đơn giá và thành tiền; có thể gắn lô được phân bổ.
-- `order_status_history`: lịch sử trạng thái đơn cùng người thay đổi và ghi chú.
-- `payments`: từng lần thanh toán của đơn, phương thức `cod`/`bank_transfer`/`vnpay` (giữ `online` để tương thích dữ liệu cũ), số tiền, trạng thái `pending`/`paid`/`failed`/`refunded`, mã tham chiếu cho từng lần thử, thời điểm trả tiền, dữ liệu phản hồi JSON đã lọc thông tin nhạy cảm và đường dẫn biên lai chuyển khoản. Không lưu số thẻ; callback VNPay kiểm tra chữ ký/số tiền/mã đơn và cập nhật idempotent.
+- `order_status_history`: lịch sử trạng thái đơn cùng người thay đổi và ghi chú; có trạng thái `delivery_failed`.
+- `delivery_failures`: ghi nhận tối đa một lượt giao thất bại cho mỗi đơn, lý do/ghi chú và cờ tính vào bom hàng; lưu SĐT chỉ gồm chữ số và SHA-256 địa chỉ đã chuẩn hóa để phần chống bom hàng tái sử dụng.
+- `cod_waivers`: mốc gỡ chặn Luật A theo tài khoản, SĐT hoặc hash địa chỉ, lưu lý do và quản trị viên thực hiện; các lần giao thất bại trước mốc gần nhất không còn được tính cho định danh đó. Luật giới hạn tài khoản mới và số đơn đang mở vẫn áp dụng.
+- `payments`: từng lần thanh toán của đơn, phương thức `cod`/`bank_transfer`/`vnpay` (giữ `online` để tương thích dữ liệu cũ), số tiền, trạng thái `pending`/`paid`/`failed`/`refunded`, cờ `refund_required` và mã tham chiếu hoàn tiền riêng với mã giao dịch gốc, thời điểm trả tiền, dữ liệu phản hồi JSON đã lọc thông tin nhạy cảm và đường dẫn biên lai chuyển khoản. Không lưu số thẻ; callback VNPay kiểm tra chữ ký/số tiền/mã đơn và cập nhật idempotent.
 - Đơn online giữ hàng theo lô trong `stock_reservations` tối đa số phút đặt trong `online_payment_hold_minutes`; đơn thành công trừ tồn qua `InventoryService`. Hết hạn được cập nhật payment, hủy đơn, giải phóng reservation và đảo lượt voucher theo kiểu lazy khi tính tồn, khách mở đơn hoặc admin mở danh sách/chi tiết đơn; không cần cron/Redis.
-- `settings`: bật/tắt COD, VietQR, VNPay và cấu hình tài khoản VietQR; khóa VNPay được cấu hình riêng trong `config.php`, không lưu vào DB.
+- `settings`: bật/tắt COD, VietQR, VNPay và cấu hình tài khoản VietQR; lưu ngưỡng Luật A/B/C của kiểm soát rủi ro COD. Khóa VNPay được cấu hình riêng trong `config.php`, không lưu vào DB.
 - `shipping_fees`: phí và ngưỡng miễn phí theo tỉnh/vùng.
 - `vouchers`: mã giảm giá cố định hoặc phần trăm, điều kiện tối thiểu, hạn mức tổng/per-user và thời gian hiệu lực; `voucher_categories`/`voucher_products` giới hạn phạm vi áp dụng tùy chọn.
+- `user_vouchers`: ví voucher riêng của khách; mỗi khách chỉ có một dòng cho mỗi voucher. `expires_at` lưu hạn riêng sau khi nhận (nếu cấu hình), `used_order_id`/`used_at` ghi nhận lần đổi và được xóa khi đơn được hoàn lượt.
+- `customer_referral_codes`/`customer_referrals`: mã mời duy nhất theo khách và lượt giới thiệu duy nhất theo tài khoản đăng ký; chỉ đánh dấu thưởng sau đơn đã giao đạt mức cấu hình.
+- `customer_mission_rewards`: khóa idempotency theo khách, loại nhiệm vụ và sự kiện; mỗi khoản thưởng gắn với một voucher riêng trong ví.
 - `voucher_usages`: liên kết voucher, người dùng và đơn; `status=reversed` giữ dấu vết khi hủy/hoàn đơn, trong khi `used_count` được giảm trong cùng transaction. Khi đặt đơn, hàng voucher khóa và lượt tổng được tăng có điều kiện nguyên tử để không vượt hạn mức đồng thời.
 
 ### Flash Sale, nội dung và vận hành
@@ -346,10 +525,11 @@ erDiagram
 - `wishlists`: sản phẩm yêu thích, khóa chính ghép người dùng/sản phẩm.
 - `banners`: banner và liên kết hiển thị có thứ tự.
 - `pages`: nội dung trang tĩnh theo slug, trạng thái và thời điểm xuất bản.
+- `faq_items`: câu hỏi/câu trả lời văn bản thuần theo nhóm, thứ tự và trạng thái công khai.
 - `contacts`: tin nhắn liên hệ và trạng thái xử lý.
 - `notifications`: thông báo theo người dùng, liên kết và thời điểm đọc.
 - `audit_logs`: nhật ký hành động, đối tượng, người thao tác và IP.
-- `settings`: cặp khóa/giá trị cấu hình cửa hàng.
+- `settings`: cặp khóa/giá trị cấu hình cửa hàng, thông tin liên hệ và ID Tawk.to đã kiểm tra định dạng; không lưu HTML/script chat tùy ý.
 
 ## Ghi chú triển khai
 
@@ -359,4 +539,4 @@ erDiagram
 - Trên MySQL 5.7, các ràng buộc `CHECK` cho số lượng lô, hạn mức Flash Sale và điểm đánh giá có thể không được thực thi. Tầng ứng dụng phải kiểm tra các điều kiện này trước khi ghi.
 - Với đơn COD, `PricingService` dùng phép tính số nguyên VND cho tạm tính/giảm giá/phí ship/tổng; `OrderService` tạo snapshot đơn, voucher, lịch sử và thông báo trong một transaction. Mọi phân bổ/hoàn hàng gọi `InventoryService`; không cập nhật tồn trực tiếp tại controller.
 - Dữ liệu Step 7A trên CSDL đã có: sao lưu rồi áp dụng một lần `migrations/20261029_orders_checkout.sql`; không chạy lại schema/seed trên dữ liệu cần giữ.
-- Dữ liệu SQL mẫu có thông tin chứng nhận minh họa, không thay thế giấy tờ kiểm định thực tế.
+- Thông tin chứng nhận trong dữ liệu SQL đang được xác minh và không thay thế giấy tờ kiểm định thực tế.

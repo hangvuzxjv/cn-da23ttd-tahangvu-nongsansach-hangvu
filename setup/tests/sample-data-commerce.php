@@ -61,8 +61,50 @@ $reviewCount = (int) $pdo->query("SELECT COUNT(*) FROM reviews r JOIN users u ON
 if ($reviewCount !== 72) {
     $fail("expected 72 reviews, got {$reviewCount}");
 }
+$sampleTickets = (int) $pdo->query(
+    "SELECT COUNT(*) FROM support_tickets t
+     JOIN users u ON u.id = t.user_id
+     WHERE u.email LIKE 'demo.customer%@example.test'"
+)->fetchColumn();
+$sampleReturns = (int) $pdo->query(
+    "SELECT COUNT(*) FROM order_returns r
+     JOIN orders o ON o.id = r.order_id
+     WHERE o.order_no LIKE 'DEMO-ORDER-%'"
+)->fetchColumn();
+$sampleDeliveryFailures = (int) $pdo->query(
+    "SELECT COUNT(*) FROM delivery_failures f
+     JOIN orders o ON o.id = f.order_id
+     WHERE o.order_no LIKE 'DEMO-ORDER-%'"
+)->fetchColumn();
+$sampleMissionRewards = (int) $pdo->query(
+    "SELECT COUNT(*) FROM customer_mission_rewards r
+     JOIN users u ON u.id = r.user_id
+     WHERE u.email LIKE 'demo.customer%@example.test'"
+)->fetchColumn();
+$sampleReferrals = (int) $pdo->query(
+    "SELECT COUNT(*) FROM customer_referrals r
+     JOIN users u ON u.id = r.referrer_user_id
+     WHERE u.email LIKE 'demo.customer%@example.test'"
+)->fetchColumn();
+if ($sampleTickets !== 4 || $sampleReturns !== 4 || $sampleDeliveryFailures !== 2
+    || $sampleMissionRewards !== 4 || $sampleReferrals !== 1) {
+    $fail(
+        "expected demo support/return/failure/mission/referral counts of 4/4/2/4/1, got "
+        . "{$sampleTickets}/{$sampleReturns}/{$sampleDeliveryFailures}/{$sampleMissionRewards}/{$sampleReferrals}"
+    );
+}
 $roles = $pdo->query("SELECT role, COUNT(*) AS count FROM users WHERE email IN ('admin@example.com', 'sales@example.com', 'warehouse@example.com') GROUP BY role")->fetchAll();
 if (count($roles) < 3) {
     $fail('missing one of the required staff roles');
 }
-echo "PASS sample commerce: 36 orders, totals, stock, Flash Sale sold counts, 72 reviews and roles are consistent.\n";
+$sampleBanners = $pdo->query("SELECT image_url FROM banners WHERE title LIKE '[DEMO]%'")->fetchAll(PDO::FETCH_COLUMN);
+if (count($sampleBanners) !== 3) {
+    $fail('expected 3 demo banners');
+}
+foreach ($sampleBanners as $imageUrl) {
+    $imagePath = $root . '/scr' . str_replace('/', DIRECTORY_SEPARATOR, (string) $imageUrl);
+    if (!is_file($imagePath)) {
+        $fail('demo banner image is missing: ' . basename($imagePath));
+    }
+}
+echo "PASS sample commerce: orders, returns, delivery failures, support, vouchers, missions, referrals, images and stock are consistent.\n";

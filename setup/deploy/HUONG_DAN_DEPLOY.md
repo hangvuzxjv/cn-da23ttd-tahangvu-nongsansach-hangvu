@@ -7,31 +7,38 @@
 1. Tạo tài khoản InfinityFree và một hosting account trong bảng điều khiển của nhà cung cấp.
 2. Tạo/chọn subdomain miễn phí hoặc thêm domain riêng, rồi xác nhận domain đã trỏ tới hosting account.
 3. Bật SSL/HTTPS trong bảng điều khiển nếu có. Chờ trạng thái chứng chỉ hoạt động trước khi tiếp tục.
-4. Mở File Manager hoặc kết nối FTP theo hostname, username, password và port mà InfinityFree hiển thị. Không dùng thông tin FTP/MySQL mẫu trong tài liệu này.
+4. Mở File Manager hoặc kết nối FTP theo hostname, username, password và port mà InfinityFree hiển thị. Không dùng thông tin FTP/MySQL minh họa trong tài liệu này.
 
 ## 2. Tạo database MySQL
 
 1. Trong bảng điều khiển hosting, mở phần **MySQL Databases** và tạo database.
 2. Ghi chính xác các giá trị do hosting cấp: **MySQL Hostname**, **Database Name**, **Username** và password. Trên shared hosting, host thường không phải `localhost`; tên database và user thường có prefix tài khoản. Chỉ dùng giá trị đang hiển thị trong bảng điều khiển.
 3. Mở phpMyAdmin từ chính bảng điều khiển của hosting và chọn database vừa tạo.
-4. Với một database trống hoàn toàn, import theo thứ tự:
-   1. `setup/database/schema.sql`
-   2. `setup/database/seed.sql`
-5. Nếu đã có dữ liệu cần giữ, **không import lại `schema.sql` hoặc `seed.sql`**. Áp dụng lần lượt các migration phù hợp với phiên bản database hiện có, mỗi migration đúng một lần:
-   - Bước 3: `setup/database/migrations/20261027_auth_login_attempts.sql`
-   - Bước 4: `setup/database/migrations/20261027_catalog_fields.sql`
-   - Bước 5: `setup/database/migrations/20261027_traceability.sql`
-   Nếu trước đó chưa áp dụng migration của bước cũ, hãy áp dụng chúng theo thứ tự trên sau khi sao lưu database. Không import migration nếu các cột/bảng tương ứng đã tồn tại.
+4. Với website đang có dữ liệu, không import lại `schema.sql` hoặc `seed.sql`. `schema.sql` xóa bảng trước khi tạo; `seed.sql` chứa tài khoản và giao dịch minh họa.
+5. Tạo gói SQL an toàn từ repository:
 
-Import SQL bằng phpMyAdmin; không cần SSH, command line MySQL hay cron. Chạy một migration trên database staging trước nếu hosting đang giữ dữ liệu quan trọng.
+   ```text
+   powershell -ExecutionPolicy Bypass -File setup\deploy\build-release.ps1
+   ```
+
+   Trong thư mục `setup/deploy/releases/<mã-phát-hành>/`, gói `hosting-database-update.zip` chỉ chứa các migration và truy vấn bảo trì, không chứa bản sao database hoặc dữ liệu khách hàng.
+6. Sao lưu database từ phpMyAdmin trước. Xác định migration nào đã chạy và chỉ import những file còn thiếu, theo thứ tự tên. Không import lặp migration không ghi rõ có thể chạy lặp. Gói production không chứa migration chiến dịch Flash Sale minh họa.
+7. Nếu không nhớ migration nào đã chạy, chạy `maintenance/diagnose_schema.sql` trước. File chỉ đọc tên database, bảng và cột (không đọc dữ liệu khách hàng), giúp đối chiếu cấu trúc hiện tại với migration; file này không tự đánh dấu migration đã chạy.
+8. Có thể chạy `maintenance/diagnose_collations.sql` để kiểm tra collation. Chỉ chạy `maintenance/normalize_collations.sql` nếu cần, sau khi sao lưu và xác nhận database đang chọn đúng.
+
+Migration tỉnh/thành `20261120_vietnamese_provinces_shipping.sql` tạo `region_aliases` trước khi nạp dữ liệu tỉnh. Vì vậy, chỉ thấy bảng này không chứng minh migration đã chạy xong. Nếu phpMyAdmin báo lỗi tại `CREATE TEMPORARY TABLE province_targets`, bản migration hiện tại đã được sửa để không dùng temporary table; sau khi sao lưu, có thể chạy lại file sửa này vì lỗi đó xảy ra trước khi nạp danh sách tỉnh. Nếu lỗi xuất hiện ở câu lệnh khác, không chạy lại mù quáng; hãy kiểm tra trạng thái trước.
+
+Để cập nhật trang chủ, voucher tự động, tháng mùa vụ và newsletter, sao lưu database rồi import `20261204_homepage_automation.sql` một lần qua phpMyAdmin. Migration này bổ sung metadata voucher, hỗ trợ voucher miễn phí vận chuyển, tháng mùa vụ cho sản phẩm và bảng đăng ký email.
+
+Không có migration tracking trong database hiện tại, vì vậy không import toàn bộ migration một cách mù quáng. Import SQL bằng phpMyAdmin; không cần SSH, command line MySQL hay cron.
 
 ## 3. Tạo cấu hình production
 
 1. Mở `setup/deploy/config.production.sample.php` và điền:
-   - `app.url`: URL HTTPS chính xác của site, ví dụ `https://your-site.infinityfreeapp.com`, không thêm `/scr`.
+   - `app.url`: URL HTTPS chính xác của site, ví dụ `https://your-site.infinityfreeapp.com`, không thêm `/scr`. Ứng dụng tự ghép đường dẫn thư mục triển khai từ `BASE_URL` vào các liên kết tuyệt đối.
    - `database.host`, `database.name`, `database.username`, `database.password`: lấy từ trang **MySQL Databases** của hosting.
 2. Giữ `app.debug` là `false` và `mailer.driver` là `log`. InfinityFree chặn SMTP nên không chọn driver SMTP.
-3. Lưu tệp cấu hình đã điền thành `scr/backend/config/config.php` trong bộ file tải lên. Đường dẫn cuối trên server sẽ là `htdocs/backend/config/config.php`. Không để tệp production chứa dấu ngoặc placeholder hoặc thông tin mẫu.
+3. Lưu tệp cấu hình đã điền thành `scr/backend/config/config.php` trong bộ file tải lên. Đường dẫn cuối trên server sẽ là `htdocs/backend/config/config.php`. Không để tệp production chứa dấu ngoặc placeholder hoặc thông tin minh họa.
 4. Không công khai hoặc gửi password database cho người khác. Không đưa config production vào repository.
 
 ## 4. Chuẩn bị file và upload
@@ -42,12 +49,16 @@ Import SQL bằng phpMyAdmin; không cần SSH, command line MySQL hay cron. Ch�
    composer install --no-dev --optimize-autoloader
    ```
 
-2. Đưa **nội dung** của `scr/` vào thư mục `htdocs/`. Upload cây ứng dụng, bao gồm `index.php`, `.htaccess`, `backend/`, `frontend/`, `css/`, `js/`, `img/` và `uploads/`. Nếu FTP/File Manager ẩn dotfiles, bật chế độ hiển thị file ẩn để `.htaccess` được tải lên.
-   Không upload `scr/backend/config/config.php` hoặc log local; tạo config production riêng theo mục trên.
-3. Đưa thư mục Composer `vendor/` vào `htdocs/vendor/`. Front controller tìm autoloader tại vị trí này khi chạy dưới `htdocs`; cấu trúc phát triển hiện tại với `vendor/` cạnh `scr/` vẫn được hỗ trợ.
-4. Nếu File Manager cho phép giải nén archive, nén nội dung của `scr/` thành ZIP và upload ZIP, sau đó **giải nén trực tiếp trong `htdocs/`**; giữ tên bắt đầu `index.php`, không tạo thêm `htdocs/scr/`. Nén thư mục `vendor/` thành ZIP riêng và giải nén thành `htdocs/vendor/`. Sau giải nén, kiểm tra có `htdocs/vendor/autoload.php` và các thư mục package bên trong.
-5. Nếu File Manager không hỗ trợ giải nén, dùng FTP để tải các thư mục/file lên. Có thể upload `vendor/` từ ZIP cục bộ đã giải nén; không cần Composer trên hosting.
-6. Sau khi xác nhận site chạy, không giữ archive ZIP/backup chứa mã nguồn hoặc cấu hình trong `htdocs`, vì chúng có thể bị tải trực tiếp nếu server không chặn phần mở rộng đó.
+2. Tạo gói phát hành:
+
+   ```text
+   powershell -ExecutionPolicy Bypass -File setup\deploy\build-release.ps1
+   ```
+
+3. Upload `hosting-website.zip` từ thư mục `setup/deploy/releases/<mã-phát-hành>/` và giải nén trực tiếp vào `htdocs/`. Gói đã gồm nội dung ứng dụng và `vendor/`; không tạo thêm thư mục `scr/`.
+4. Gói website không chứa `backend/config/config.php`, config mẫu, log local, ảnh đã upload, file SQL, backup hoặc thư mục test. Giữ nguyên config đang chạy trên host; nếu cài mới, tạo config production riêng theo mục trên trước khi mở website.
+5. Nếu File Manager không hỗ trợ giải nén, giải nén trên máy local rồi tải các file trong archive lên `htdocs/` bằng FTP. Bật hiển thị dotfiles để `.htaccess` được tải lên.
+6. Không tải archive, file SQL, backup hoặc config lên `htdocs`. Không xóa thư mục `uploads/` hay config hiện có trên host khi cập nhật phiên bản.
 
 ### Những gì không upload vào `htdocs`
 
@@ -66,6 +77,7 @@ Chỉ upload `scr/` và `vendor/` đã cài dependencies production. `config.php
 - Các thư mục cần được PHP ghi:
   - `htdocs/uploads/` (bao gồm thư mục con ảnh sản phẩm và truy xuất)
   - `htdocs/backend/storage/logs/` để ghi `app.log` và `mail.log`
+  - Tải ảnh tối đa 8 MB/ảnh qua PHP; trên hosting, `upload_max_filesize` phải tối thiểu `8M` và `post_max_size` đủ cho số ảnh gửi cùng request. Nếu không cấu hình được, giới hạn thực tế do PHP/hosting đặt sẽ được báo khi tải lên.
 - Thư mục/thư mục con trên các hosting Linux thường dùng quyền `755`, file `644`; nếu PHP không thể ghi, dùng File Manager để điều chỉnh **chỉ các thư mục cần thiết** theo hướng dẫn host (thường `755` hoặc `775`). Không đặt toàn site thành `777`.
 - Bật `app.debug=false`. Log email của driver `log` ghi trong `backend/storage/logs/mail.log`. SMTP không được dùng trên hosting này; chức năng gửi thực tế cần một driver/API phù hợp với chính sách hosting nếu muốn thêm sau.
 - Không cần cron: hết hạn token, khóa đăng nhập và chống đếm scan trùng được kiểm tra khi có request. Không cần SSH: import database bằng phpMyAdmin, upload bằng FTP/File Manager, cài Composer trên máy phát triển.
