@@ -1,58 +1,52 @@
 # ERD cơ sở dữ liệu Nông Sản Sạch
 
-Schema được thiết kế cho MySQL 5.7+/MariaDB 10.x, dùng InnoDB, `utf8mb4_unicode_ci`, khóa ngoại và index cho các truy vấn quan hệ phổ biến. Bảng vùng dùng `parent_id` và `level` để biểu diễn cây đúng hai cấp: miền → tỉnh/vùng. Các cột snapshot trong đơn hàng/lịch sử giữ lại thông tin tại thời điểm phát sinh.
+Tài liệu mô tả cấu trúc CSDL đang chạy trên hosting (xuất ngày 12/12/2026): **65 bảng**, **89 khóa ngoại**, InnoDB, `utf8mb4_unicode_ci`.
 
-## Sơ đồ quan hệ
+- Cài mới: import `schema.sql`, sau đó `seed.sql` (xem [README](../../README.md)).
+- CSDL đã có dữ liệu: sao lưu rồi chạy các tệp trong `migrations/` còn thiếu, theo thứ tự tên.
+- Mỗi sơ đồ dưới đây là một nhóm bảng; bảng thuộc nhóm khác được tham chiếu chỉ hiển thị cột khóa. Ký hiệu `||--o{` là quan hệ một – nhiều (cột ghi trên đường nối là khóa ngoại).
+- Cây vùng miền dùng `regions.parent_id` và `level` (miền → tỉnh/vùng). Các cột snapshot trong đơn hàng (đơn vị, giá, địa chỉ) giữ thông tin tại thời điểm đặt.
+
+## 1. Người dùng và xác thực
+
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `users` | 10 | Tài khoản khách hàng, quản trị, nhân viên (vai trò, trạng thái, mật khẩu bcrypt). |
+| `addresses` | 9 | Sổ địa chỉ giao hàng, địa chỉ mặc định. |
+| `registration_email_otps` | 5 | Mã OTP xác minh email khi đăng ký. |
+| `registration_otp_migration_state` | 2 | Trạng thái chuyển đổi cơ chế OTP đăng ký. |
+| `email_verifications` | 6 | Token xác minh email. |
+| `password_reset_otps` | 5 | Mã OTP đặt lại mật khẩu. |
+| `password_resets` | 6 | Token đặt lại mật khẩu (cơ chế cũ). |
+| `login_attempts` | 6 | Đếm lần đăng nhập sai theo email/IP đã băm, khóa tạm. |
 
 ```mermaid
 erDiagram
-    banners {
+    users {
         bigint id PK
-        varchar title
-        varchar image_url
+        varchar name
+        varchar email
+        varchar phone
+        varchar password
+        enum role
         enum status
-    }
-    pages {
-        bigint id PK
-        varchar slug UK
-        longtext content
-        enum status
-    }
-    faq_items {
-        bigint id PK
-        varchar category
-        varchar question
-        text answer
-        int sort_order
-        tinyint is_active
+        datetime email_verified_at
+        timestamp created_at
         timestamp updated_at
     }
-    contacts {
+    addresses {
         bigint id PK
-        varchar email
-        text message
-        enum status
-    }
-    settings {
-        varchar setting_key PK
-        text setting_value
-    }
-    login_attempts {
-        bigint id PK
-        char email_hash
-        char ip_hash
-        tinyint failed_attempts
-        datetime locked_until
+        bigint user_id FK
+        varchar recipient_name
+        varchar phone
+        bigint region_id FK
+        varchar address_line
+        varchar ward
+        tinyint is_default
+        timestamp created_at
     }
     registration_email_otps {
-        bigint user_id PK, FK
-        varchar otp_hash
-        datetime expires_at
-        tinyint attempts
-        datetime last_sent_at
-    }
-    password_reset_otps {
-        bigint user_id PK, FK
+        bigint user_id PK,FK
         varchar otp_hash
         datetime expires_at
         tinyint attempts
@@ -62,86 +56,118 @@ erDiagram
         varchar migration_key PK
         bigint existing_user_max_id
     }
+    email_verifications {
+        bigint id PK
+        bigint user_id FK
+        char token_hash
+        datetime expires_at
+        datetime verified_at
+        timestamp created_at
+    }
+    password_reset_otps {
+        bigint user_id PK,FK
+        varchar otp_hash
+        datetime expires_at
+        tinyint attempts
+        datetime last_sent_at
+    }
+    password_resets {
+        bigint id PK
+        bigint user_id FK
+        char token_hash
+        datetime expires_at
+        datetime used_at
+        timestamp created_at
+    }
+    login_attempts {
+        bigint id PK
+        char email_hash
+        char ip_hash
+        tinyint failed_attempts
+        datetime locked_until
+        datetime last_failed_at
+    }
+    regions {
+        bigint id PK
+        bigint parent_id FK
+    }
+    regions ||--o{ addresses : "region_id"
+    users ||--o{ addresses : "user_id"
+    users ||--o{ email_verifications : "user_id"
+    users ||--o{ password_reset_otps : "user_id"
+    users ||--o{ password_resets : "user_id"
+    users ||--o{ registration_email_otps : "user_id"
+```
+
+## 2. Danh mục, sản phẩm và truy xuất
+
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `categories` | 8 | Danh mục sản phẩm. |
+| `regions` | 8 | Vùng miền theo cây miền → tỉnh/vùng. |
+| `region_aliases` | 3 | Tên gọi khác của tỉnh/vùng để chuẩn hóa địa chỉ. |
+| `farms` | 17 | Nông trại: chứng nhận, tọa độ, giới thiệu. |
+| `products` | 32 | Sản phẩm: giá, đơn vị, quy cách, mùa vụ, tồn kho, SEO. |
+| `product_images` | 6 | Ảnh phụ của sản phẩm. |
+| `trace_events` | 10 | Các mốc hành trình của lô hàng (gieo trồng, thu hoạch, đóng gói…). |
+| `trace_scans` | 5 | Lượt quét mã QR truy xuất. |
+
+```mermaid
+erDiagram
+    categories {
+        bigint id PK
+        bigint parent_id FK
+        varchar name
+        varchar slug
+        text description
+        varchar image_path
+        int sort_order
+        tinyint is_active
+    }
     regions {
         bigint id PK
         bigint parent_id FK
         varchar name
         tinyint level
-        varchar slug UK
+        varchar slug
         text description
         varchar image_path
         tinyint is_active
     }
     region_aliases {
-        bigint legacy_region_id PK, FK
+        bigint legacy_region_id PK,FK
         bigint region_id FK
         varchar legacy_name
     }
-    categories {
+    farms {
         bigint id PK
-        bigint parent_id FK
-        varchar name
-        varchar slug UK
-        varchar image_path
-        int sort_order
-        tinyint is_active
+        bigint region_id FK
     }
     products {
         bigint id PK
         bigint category_id FK
         bigint region_id FK
         bigint farm_id FK
-        varchar slug UK
-        varchar sku UK
-        varchar unit
-        varchar sale_unit
-        decimal pack_size
-        varchar pack_size_unit
-        decimal price
-        decimal sale_price
-        varchar short_description
-        enum status
-        tinyint is_featured
-        int total_stock
-        int min_stock
-        datetime deleted_at
     }
-    farms {
-        bigint id PK
-        bigint region_id FK
-        varchar name
-        varchar address
-        text certifications
-        varchar certification_number
-        date certification_expires_at
-        varchar certificate_image_url
-        decimal latitude
-        decimal longitude
-        enum status
-    }
-    product_batches {
+    product_images {
         bigint id PK
         bigint product_id FK
-        bigint farm_id FK
-        varchar batch_code UK
-        char qr_token UK
-        date harvested_at
-        date packed_at
-        date expires_at
-        int quantity_received
-        int quantity_remaining
-        decimal average_unit_cost
-        enum inspection_result
-        enum status
-        text recall_reason
+        varchar image_url
+        varchar alt_text
+        int sort_order
+        tinyint is_primary
     }
     trace_events {
         bigint id PK
         bigint batch_id FK
         enum event_type
         datetime event_at
+        varchar location
+        text description
         varchar image_url
         int sort_order
+        bigint recorded_by FK
+        timestamp created_at
     }
     trace_scans {
         bigint id PK
@@ -150,12 +176,60 @@ erDiagram
         char ip_hash
         varchar user_agent
     }
+    product_batches {
+        bigint id PK
+        bigint product_id FK
+        bigint farm_id FK
+    }
+    users {
+        bigint id PK
+    }
+    categories ||--o{ categories : "parent_id"
+    regions ||--o{ farms : "region_id"
+    products ||--o{ product_images : "product_id"
+    categories ||--o{ products : "category_id"
+    farms ||--o{ products : "farm_id"
+    regions ||--o{ products : "region_id"
+    regions ||--o{ region_aliases : "legacy_region_id"
+    regions ||--o{ region_aliases : "region_id"
+    regions ||--o{ regions : "parent_id"
+    product_batches ||--o{ trace_events : "batch_id"
+    users ||--o{ trace_events : "recorded_by"
+    product_batches ||--o{ trace_scans : "batch_id"
+```
+
+## 3. Kho
+
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `product_batches` | 16 | Lô hàng: mã lô, ngày thu hoạch, hạn dùng, số lượng, giá vốn. |
+| `warehouse_receipts` | 12 | Phiếu nhập kho. |
+| `warehouse_receipt_items` | 5 | Chi tiết phiếu nhập kho theo lô. |
+| `inventory_movements` | 12 | Nhật ký biến động kho (nhập, xuất, hoàn, điều chỉnh). |
+| `stock_reservations` | 7 | Giữ hàng tạm thời cho đơn chờ thanh toán. |
+| `stocktakes` | 8 | Phiếu kiểm kê. |
+| `stocktake_items` | 5 | Chi tiết kiểm kê theo lô. |
+
+```mermaid
+erDiagram
+    product_batches {
+        bigint id PK
+        bigint product_id FK
+        bigint farm_id FK
+    }
     warehouse_receipts {
         bigint id PK
-        varchar receipt_no UK
+        varchar receipt_no
+        varchar supplier_name
         bigint supplier_farm_id FK
+        bigint received_by FK
+        datetime received_at
         enum status
         datetime confirmed_at
+        datetime cancelled_at
+        varchar cancellation_reason
+        text notes
+        timestamp created_at
     }
     warehouse_receipt_items {
         bigint id PK
@@ -170,10 +244,13 @@ erDiagram
         bigint batch_id FK
         enum movement_type
         int quantity
-        decimal unit_cost
-        int balance_after
         varchar reference_type
         bigint reference_id
+        bigint performed_by FK
+        varchar notes
+        decimal unit_cost
+        int balance_after
+        timestamp created_at
     }
     stock_reservations {
         bigint id PK
@@ -182,11 +259,17 @@ erDiagram
         int quantity
         datetime expires_at
         enum status
+        timestamp created_at
     }
     stocktakes {
         bigint id PK
-        varchar stocktake_no UK
+        varchar stocktake_no
         enum status
+        text notes
+        bigint created_by FK
+        bigint confirmed_by FK
+        datetime confirmed_at
+        timestamp created_at
     }
     stocktake_items {
         bigint id PK
@@ -195,15 +278,67 @@ erDiagram
         int system_quantity
         int counted_quantity
     }
-    document_sequences {
-        varchar sequence_key PK
-        int next_value
+    farms {
+        bigint id PK
+        bigint region_id FK
     }
+    orders {
+        bigint id PK
+        bigint user_id FK
+        bigint region_id FK
+    }
+    products {
+        bigint id PK
+        bigint category_id FK
+        bigint region_id FK
+        bigint farm_id FK
+    }
+    users {
+        bigint id PK
+    }
+    product_batches ||--o{ inventory_movements : "batch_id"
+    users ||--o{ inventory_movements : "performed_by"
+    products ||--o{ inventory_movements : "product_id"
+    farms ||--o{ product_batches : "farm_id"
+    products ||--o{ product_batches : "product_id"
+    product_batches ||--o{ stock_reservations : "batch_id"
+    orders ||--o{ stock_reservations : "order_id"
+    product_batches ||--o{ stocktake_items : "batch_id"
+    stocktakes ||--o{ stocktake_items : "stocktake_id"
+    users ||--o{ stocktakes : "confirmed_by"
+    users ||--o{ stocktakes : "created_by"
+    product_batches ||--o{ warehouse_receipt_items : "batch_id"
+    warehouse_receipts ||--o{ warehouse_receipt_items : "receipt_id"
+    users ||--o{ warehouse_receipts : "received_by"
+    farms ||--o{ warehouse_receipts : "supplier_farm_id"
+```
+
+## 4. Đơn hàng và thanh toán
+
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `carts` | 6 | Giỏ hàng. |
+| `cart_items` | 6 | Sản phẩm trong giỏ. |
+| `orders` | 20 | Đơn hàng. |
+| `order_items` | 11 | Chi tiết đơn (đơn vị, giá tại thời điểm mua). |
+| `order_status_history` | 6 | Lịch sử đổi trạng thái đơn. |
+| `payments` | 13 | Giao dịch thanh toán COD, VietQR, VNPay. |
+| `cod_waivers` | 6 | Miễn kiểm tra rủi ro COD cho khách. |
+| `delivery_failures` | 9 | Ghi nhận giao hàng không thành công. |
+| `order_returns` | 15 | Yêu cầu trả hàng. |
+| `order_return_items` | 3 | Sản phẩm trong yêu cầu trả hàng. |
+| `order_return_images` | 6 | Ảnh minh chứng trả hàng. |
+| `order_return_history` | 6 | Lịch sử xử lý yêu cầu trả hàng. |
+
+```mermaid
+erDiagram
     carts {
         bigint id PK
         bigint user_id FK
-        varchar session_key UK
+        varchar session_key
         enum status
+        timestamp created_at
+        timestamp updated_at
     }
     cart_items {
         bigint id PK
@@ -211,99 +346,33 @@ erDiagram
         bigint product_id FK
         int quantity
         decimal price_snapshot
+        timestamp created_at
     }
     orders {
         bigint id PK
         bigint user_id FK
         bigint region_id FK
-        char idempotency_token UK
-        varchar order_no UK
-        enum status
-        decimal total_amount
-    }
-    delivery_failures {
-        bigint id PK
-        bigint order_id FK
-        bigint user_id FK
-        varchar phone_norm
-        char address_key
-        enum reason
-        varchar note
-        tinyint counts_against_customer
-        timestamp created_at
-    }
-    cod_waivers {
-        bigint id PK
-        enum type
-        varchar value
-        varchar reason
-        bigint created_by FK
-        timestamp created_at
-    }
-    support_tickets {
-        bigint id PK
-        bigint user_id FK
-        bigint order_id FK
-        varchar subject
-        enum category
-        enum status
-        timestamp updated_at
-    }
-    support_messages {
-        bigint id PK
-        bigint ticket_id FK
-        enum sender_type
-        bigint sender_id
-        text body
-        timestamp created_at
     }
     order_items {
         bigint id PK
         bigint order_id FK
         bigint product_id FK
         bigint batch_id FK
+        varchar product_name
+        varchar sku
+        varchar unit
         decimal unit_price
         int quantity
         decimal line_total
-    }
-    order_returns {
-        bigint id PK
-        bigint order_id FK
-        bigint user_id FK
-        enum reason_code
-        enum status
-        enum resolution
-        decimal refund_amount
-        tinyint restock
-        datetime requested_at
-        datetime refunded_at
-    }
-    order_return_items {
-        bigint return_id PK, FK
-        bigint order_item_id PK, FK
-        int quantity
-    }
-    order_return_images {
-        bigint id PK
-        bigint return_id FK
-        varchar path
-        varchar original_name
-        int size
-    }
-    order_return_history {
-        bigint id PK
-        bigint return_id FK
-        enum status
-        varchar note
-        bigint changed_by FK
-        datetime created_at
+        bigint flash_sale_item_id FK
     }
     order_status_history {
         bigint id PK
         bigint order_id FK
-        bigint changed_by FK
         enum status
-        text note
+        varchar note
+        bigint changed_by FK
+        timestamp created_at
     }
     payments {
         bigint id PK
@@ -316,20 +385,134 @@ erDiagram
         datetime refunded_at
         varchar transaction_ref
         datetime paid_at
-        json raw_response
+        longtext raw_response
         varchar proof_path
         timestamp created_at
     }
+    cod_waivers {
+        bigint id PK
+        enum type
+        varchar value
+        varchar reason
+        bigint created_by FK
+        timestamp created_at
+    }
+    delivery_failures {
+        bigint id PK
+        bigint order_id FK
+        bigint user_id FK
+        varchar phone_norm
+        char address_key
+        enum reason
+        varchar note
+        tinyint counts_against_customer
+        timestamp created_at
+    }
+    order_returns {
+        bigint id PK
+        bigint order_id FK
+        bigint user_id FK
+        bigint decided_by FK
+    }
+    order_return_items {
+        bigint return_id PK,FK
+        bigint order_item_id PK,FK
+        int quantity
+    }
+    order_return_images {
+        bigint id PK
+        bigint return_id FK
+        varchar path
+        varchar original_name
+        int size
+        datetime created_at
+    }
+    order_return_history {
+        bigint id PK
+        bigint return_id FK
+        enum status
+        varchar note
+        bigint changed_by FK
+        datetime created_at
+    }
+    flash_sale_items {
+        bigint id PK
+        bigint flash_sale_id FK
+        bigint product_id FK
+    }
+    product_batches {
+        bigint id PK
+        bigint product_id FK
+        bigint farm_id FK
+    }
+    products {
+        bigint id PK
+        bigint category_id FK
+        bigint region_id FK
+        bigint farm_id FK
+    }
+    regions {
+        bigint id PK
+        bigint parent_id FK
+    }
+    users {
+        bigint id PK
+    }
+    carts ||--o{ cart_items : "cart_id"
+    products ||--o{ cart_items : "product_id"
+    users ||--o{ carts : "user_id"
+    users ||--o{ cod_waivers : "created_by"
+    orders ||--o{ delivery_failures : "order_id"
+    users ||--o{ delivery_failures : "user_id"
+    product_batches ||--o{ order_items : "batch_id"
+    flash_sale_items ||--o{ order_items : "flash_sale_item_id"
+    orders ||--o{ order_items : "order_id"
+    products ||--o{ order_items : "product_id"
+    users ||--o{ order_return_history : "changed_by"
+    order_returns ||--o{ order_return_history : "return_id"
+    order_returns ||--o{ order_return_images : "return_id"
+    order_items ||--o{ order_return_items : "order_item_id"
+    order_returns ||--o{ order_return_items : "return_id"
+    users ||--o{ order_returns : "decided_by"
+    orders ||--o{ order_returns : "order_id"
+    users ||--o{ order_returns : "user_id"
+    users ||--o{ order_status_history : "changed_by"
+    orders ||--o{ order_status_history : "order_id"
+    regions ||--o{ orders : "region_id"
+    users ||--o{ orders : "user_id"
+    orders ||--o{ payments : "order_id"
+```
+
+## 5. Khuyến mãi và khách hàng thân thiết
+
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `vouchers` | 17 | Voucher (kể cả voucher tự tạo theo tuần). |
+| `voucher_categories` | 2 | Danh mục áp dụng của voucher. |
+| `voucher_products` | 2 | Sản phẩm áp dụng của voucher. |
+| `user_vouchers` | 8 | Kho voucher của từng khách hàng. |
+| `voucher_usages` | 8 | Lịch sử sử dụng voucher. |
+| `flash_sales` | 8 | Chiến dịch Flash Sale. |
+| `flash_sale_items` | 8 | Sản phẩm, giá và số lượng trong Flash Sale. |
+| `flash_sale_purchases` | 8 | Lượt mua Flash Sale. |
+| `flash_sale_rate_limits` | 3 | Giới hạn tần suất thao tác Flash Sale. |
+| `newsletter_subscriptions` | 4 | Đăng ký nhận tin qua email. |
+| `customer_referral_codes` | 3 | Mã giới thiệu của khách hàng. |
+| `customer_referrals` | 8 | Lượt giới thiệu thành công. |
+| `customer_mission_rewards` | 6 | Phần thưởng nhiệm vụ của khách hàng. |
+
+```mermaid
+erDiagram
     vouchers {
         bigint id PK
-        varchar code UK
-        int usage_limit
-        int per_user_limit
-        int used_count
-        enum status
-        enum audience
-        enum auto_rule
-        int valid_days_after_grant
+    }
+    voucher_categories {
+        bigint voucher_id PK,FK
+        bigint category_id PK,FK
+    }
+    voucher_products {
+        bigint voucher_id PK,FK
+        bigint product_id PK,FK
     }
     user_vouchers {
         bigint id PK
@@ -341,18 +524,70 @@ erDiagram
         bigint used_order_id FK
         datetime used_at
     }
+    voucher_usages {
+        bigint id PK
+        bigint voucher_id FK
+        bigint user_id FK
+        bigint order_id FK
+        decimal discount_amount
+        enum status
+        datetime reversed_at
+        timestamp used_at
+    }
+    flash_sales {
+        bigint id PK
+        varchar name
+        datetime starts_at
+        datetime ends_at
+        enum status
+        timestamp created_at
+        text description
+        varchar banner_url
+    }
+    flash_sale_items {
+        bigint id PK
+        bigint flash_sale_id FK
+        bigint product_id FK
+        decimal sale_price
+        int quota
+        int sold_quantity
+        int per_user_limit
+        int sort_order
+    }
+    flash_sale_purchases {
+        bigint id PK
+        bigint flash_sale_item_id FK
+        bigint user_id FK
+        bigint order_id FK
+        int quantity
+        timestamp purchased_at
+        enum status
+        timestamp created_at
+    }
+    flash_sale_rate_limits {
+        varchar bucket_key PK
+        datetime window_started_at
+        int request_count
+    }
+    newsletter_subscriptions {
+        bigint id PK
+        varchar email
+        enum status
+        timestamp subscribed_at
+    }
     customer_referral_codes {
-        bigint user_id PK, FK
-        varchar code UK
+        bigint user_id PK,FK
+        varchar code
         timestamp created_at
     }
     customer_referrals {
         bigint id PK
         bigint referrer_user_id FK
-        bigint referred_user_id FK, UK
+        bigint referred_user_id FK
         varchar referral_code
         enum status
-        bigint qualifying_order_id FK, UK
+        bigint qualifying_order_id FK
+        timestamp created_at
         datetime rewarded_at
     }
     customer_mission_rewards {
@@ -360,183 +595,277 @@ erDiagram
         bigint user_id FK
         enum mission_code
         varchar reference_key
-        bigint voucher_id FK, UK nullable
+        bigint voucher_id FK
+        timestamp created_at
     }
-    voucher_usages {
+    categories {
         bigint id PK
-        bigint voucher_id FK
+        bigint parent_id FK
+    }
+    orders {
+        bigint id PK
         bigint user_id FK
-        bigint order_id FK
-        enum status
+        bigint region_id FK
     }
-    voucher_categories {
-        bigint voucher_id FK
+    products {
+        bigint id PK
         bigint category_id FK
+        bigint region_id FK
+        bigint farm_id FK
     }
-    voucher_products {
-        bigint voucher_id FK
-        bigint product_id FK
+    users {
+        bigint id PK
     }
-
-    users ||--o{ addresses : has
-    users ||--o{ password_resets : requests
-    users ||--o{ email_verifications : verifies
-    users ||--o| registration_email_otps : confirms
-    users ||--o| password_reset_otps : resets_password
-    users ||--o{ carts : owns
-    users ||--o{ orders : places
-    users ||--o{ support_tickets : requests
-    users ||--o{ reviews : writes
-    users ||--o{ wishlists : saves
-    users ||--o{ notifications : receives
-    users ||--o{ audit_logs : performs
-    users ||--o{ warehouse_receipts : receives
-
-    regions o|--o{ regions : contains
-    regions ||--o{ region_aliases : legacy_region
-    regions ||--o{ region_aliases : current_region
-    regions ||--o{ farms : located_in
-    regions ||--o{ products : sourced_from
-    regions ||--o{ addresses : destination
-    regions ||--o{ shipping_fees : priced_by
-    categories o|--o{ categories : contains
-    categories ||--o{ products : classifies
-    farms ||--o{ products : supplies
-    farms ||--o{ product_batches : harvested_at
-
-    products ||--o{ product_images : displays
-    products ||--o{ product_batches : tracked_as
-    products ||--o{ inventory_movements : changes
-    products ||--o{ cart_items : added_to
-    products o|--o{ order_items : snapshot_of
-    products ||--o{ reviews : reviewed
-    products ||--o{ wishlists : saved_in
-    products ||--o{ flash_sale_items : discounted
-
-    product_batches ||--o{ trace_events : traced_by
-    product_batches ||--o{ trace_scans : scanned
-    product_batches ||--o{ warehouse_receipt_items : received
-    product_batches o|--o{ inventory_movements : moved
-    product_batches o|--o{ order_items : allocated
-
-    warehouse_receipts ||--|{ warehouse_receipt_items : contains
-    farms o|--o{ warehouse_receipts : supplies
-    orders ||--o{ stock_reservations : reserves
-    product_batches ||--o{ stock_reservations : held_from
-    stocktakes ||--|{ stocktake_items : counts
-    carts ||--|{ cart_items : contains
-    orders ||--|{ order_items : contains
-    orders ||--o{ order_returns : may_have
-    users ||--o{ order_returns : requests
-    order_returns ||--|{ order_return_items : contains
-    order_items ||--o{ order_return_items : returned_from
-    order_returns ||--o{ order_return_images : evidences
-    order_returns ||--o{ order_return_history : tracks
-    orders o|--o{ support_tickets : related_to
-    support_tickets ||--|{ support_messages : contains
-    orders ||--o{ order_status_history : changes
-    orders ||--o{ payments : paid_by
-    orders ||--o| delivery_failures : may_have
-    users ||--o{ delivery_failures : attributed_to
-    users ||--o{ cod_waivers : administers
-    orders ||--o{ voucher_usages : applies
-    users ||--o{ user_vouchers : holds
-    vouchers ||--o{ user_vouchers : granted
-    orders o|--o{ user_vouchers : redeemed_from
-    users ||--o| customer_referral_codes : owns
-    users ||--o{ customer_referrals : refers
-    users ||--o| customer_referrals : joins
-    orders o|--o| customer_referrals : qualifies
-    users ||--o{ customer_mission_rewards : earns
-    vouchers ||--o| customer_mission_rewards : issued_for
-    vouchers ||--o{ voucher_categories : scopes
-    categories ||--o{ voucher_categories : eligible
-    vouchers ||--o{ voucher_products : scopes
-    products ||--o{ voucher_products : eligible
-    orders o|--o{ flash_sale_purchases : fulfills
-
-    vouchers ||--o{ voucher_usages : redeemed
-    flash_sales ||--|{ flash_sale_items : offers
-    flash_sale_items ||--o{ flash_sale_purchases : purchased
-    users ||--o{ flash_sale_purchases : buys
-    orders o|--o{ reviews : verified_by
+    users ||--o{ customer_mission_rewards : "user_id"
+    vouchers ||--o{ customer_mission_rewards : "voucher_id"
+    users ||--o{ customer_referral_codes : "user_id"
+    orders ||--o{ customer_referrals : "qualifying_order_id"
+    users ||--o{ customer_referrals : "referred_user_id"
+    users ||--o{ customer_referrals : "referrer_user_id"
+    flash_sales ||--o{ flash_sale_items : "flash_sale_id"
+    products ||--o{ flash_sale_items : "product_id"
+    flash_sale_items ||--o{ flash_sale_purchases : "flash_sale_item_id"
+    orders ||--o{ flash_sale_purchases : "order_id"
+    users ||--o{ flash_sale_purchases : "user_id"
+    orders ||--o{ user_vouchers : "used_order_id"
+    users ||--o{ user_vouchers : "user_id"
+    vouchers ||--o{ user_vouchers : "voucher_id"
+    categories ||--o{ voucher_categories : "category_id"
+    vouchers ||--o{ voucher_categories : "voucher_id"
+    products ||--o{ voucher_products : "product_id"
+    vouchers ||--o{ voucher_products : "voucher_id"
+    orders ||--o{ voucher_usages : "order_id"
+    users ||--o{ voucher_usages : "user_id"
+    vouchers ||--o{ voucher_usages : "voucher_id"
 ```
 
-## Mô tả bảng
+## 6. Vận chuyển
 
-### Người dùng và địa lý
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `shipping_fees` | 5 | Phí vận chuyển theo tỉnh/thành và vùng. |
 
-- `users`: tài khoản, email duy nhất, mật khẩu bcrypt, vai trò `customer/admin/staff_sales/staff_warehouse` và trạng thái.
-- `addresses`: địa chỉ nhận hàng gắn với người dùng; giữ tỉnh/vùng tham chiếu để chọn phí vận chuyển.
-- `password_resets`: token băm, hạn sử dụng và trạng thái dùng lại của yêu cầu đặt lại mật khẩu.
-- `email_verifications`: token xác minh email có thời hạn, lưu dạng băm.
-- `registration_email_otps`: mã OTP đăng ký lưu dạng băm, giới hạn thời gian, số lần nhập và khoảng chờ gửi lại.
-- `password_reset_otps`: mã OTP đặt lại mật khẩu lưu dạng băm, giới hạn thời gian, số lần nhập và khoảng chờ gửi lại.
-- `registration_otp_migration_state`: mốc ID giúp migration xác nhận tài khoản cũ an toàn khi chạy lại.
-- `login_attempts`: số lần đăng nhập sai và thời gian khóa theo cặp SHA-256 email/IP; không có khóa ngoại để giữ bộ đếm độc lập với việc tài khoản có tồn tại hay không.
-- `regions`: cây địa lý hai cấp; `parent_id` trỏ tới miền cha và `level` xác định miền hay tỉnh/vùng; có mô tả và trạng thái hiển thị.
-- `region_aliases`: ánh xạ mã và tên tỉnh cũ sang tỉnh/thành hiện hành để tra phí cho địa chỉ lịch sử.
-- `categories`: danh mục nhiều cấp qua `parent_id`.
-- `farms`: nông trại/nhà cung cấp, vùng, địa chỉ, tọa độ, ảnh hồ sơ và giấy chứng nhận, số/ngày hết hạn chứng nhận, trạng thái.
+```mermaid
+erDiagram
+    shipping_fees {
+        bigint id PK
+        bigint region_id FK
+        decimal fee
+        decimal free_shipping_minimum
+        tinyint is_active
+    }
+    regions {
+        bigint id PK
+        bigint parent_id FK
+    }
+    regions ||--o{ shipping_fees : "region_id"
+```
 
-### Sản phẩm và truy xuất
+## 7. Nội dung, tương tác và hỗ trợ
 
-- `products`: danh mục, nguồn vùng/nông trại, slug/SKU, đơn vị dự phòng và đơn vị bán/quy cách chuẩn hóa, giá gốc/khuyến mãi, mô tả, hướng dẫn bảo quản, chứng nhận, cờ nổi bật, tồn kho tổng và ngưỡng cảnh báo `min_stock`; `deleted_at` dùng cho xóa mềm. Các index hỗ trợ lọc theo trạng thái, danh mục, vùng, giá và sản phẩm mới/nổi bật.
-- `product_images`: nhiều ảnh cho một sản phẩm, có thứ tự và cờ ảnh chính.
-- `product_batches`: mã lô bất biến và QR token duy nhất; liên kết sản phẩm/nông trại, ngày thu hoạch/đóng gói/hết hạn, số lượng nhập/còn, giá nhập bình quân, kiểm định, trạng thái và lý do thu hồi.
-- `trace_events`: nhật ký theo thứ tự của từng lô: gieo trồng, chăm sóc, thu hoạch, sơ chế, đóng gói và vận chuyển; có mô tả, ngày, địa điểm và ảnh tùy chọn.
-- `trace_scans`: lượt xem trang truy xuất, ghi thời điểm, hash SHA-256 của IP và user-agent tối đa 200 ký tự; ứng dụng loại lượt trùng cùng IP/lô trong cửa sổ 10 phút.
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `banners` | 10 | Banner trang chủ. |
+| `pages` | 7 | Trang tĩnh (giới thiệu, chính sách). |
+| `faq_items` | 8 | Câu hỏi thường gặp. |
+| `contacts` | 8 | Liên hệ từ khách. |
+| `reviews` | 10 | Đánh giá sản phẩm. |
+| `wishlists` | 3 | Sản phẩm yêu thích. |
+| `notifications` | 9 | Thông báo cho khách hàng. |
+| `support_tickets` | 9 | Phiếu hỗ trợ. |
+| `support_messages` | 6 | Tin nhắn trong phiếu hỗ trợ. |
 
-### Kho
+```mermaid
+erDiagram
+    banners {
+        bigint id PK
+        varchar title
+        varchar description
+        varchar image_url
+        varchar button_label
+        varchar link_url
+        datetime starts_at
+        datetime ends_at
+        int sort_order
+        enum status
+    }
+    pages {
+        bigint id PK
+        varchar title
+        varchar slug
+        longtext content
+        enum status
+        datetime published_at
+        timestamp updated_at
+    }
+    faq_items {
+        bigint id PK
+        varchar category
+        varchar question
+        text answer
+        int sort_order
+        tinyint is_active
+        timestamp created_at
+        timestamp updated_at
+    }
+    contacts {
+        bigint id PK
+        varchar name
+        varchar email
+        varchar phone
+        varchar subject
+        text message
+        enum status
+        timestamp created_at
+    }
+    reviews {
+        bigint id PK
+        bigint user_id FK
+        bigint product_id FK
+        bigint order_id FK
+        tinyint rating
+        varchar title
+        text content
+        enum status
+        timestamp created_at
+        timestamp updated_at
+    }
+    wishlists {
+        bigint user_id PK,FK
+        bigint product_id PK,FK
+        timestamp created_at
+    }
+    notifications {
+        bigint id PK
+        bigint user_id FK
+        varchar title
+        text message
+        varchar link_url
+        datetime read_at
+        timestamp created_at
+        varchar source_type
+        bigint source_id
+    }
+    support_tickets {
+        bigint id PK
+        bigint user_id FK
+        bigint order_id FK
+        varchar subject
+        enum category
+        enum status
+        timestamp created_at
+        timestamp updated_at
+        datetime closed_at
+    }
+    support_messages {
+        bigint id PK
+        bigint ticket_id FK
+        enum sender_type
+        bigint sender_id
+        text body
+        timestamp created_at
+    }
+    orders {
+        bigint id PK
+        bigint user_id FK
+        bigint region_id FK
+    }
+    products {
+        bigint id PK
+        bigint category_id FK
+        bigint region_id FK
+        bigint farm_id FK
+    }
+    users {
+        bigint id PK
+    }
+    users ||--o{ notifications : "user_id"
+    orders ||--o{ reviews : "order_id"
+    products ||--o{ reviews : "product_id"
+    users ||--o{ reviews : "user_id"
+    support_tickets ||--o{ support_messages : "ticket_id"
+    orders ||--o{ support_tickets : "order_id"
+    users ||--o{ support_tickets : "user_id"
+    products ||--o{ wishlists : "product_id"
+    users ||--o{ wishlists : "user_id"
+```
 
-- `warehouse_receipts`: phiếu nhập kho nháp/đã xác nhận/đã hủy, nông trại cung cấp, người nhận, thời điểm và thông tin hủy; xác nhận cộng tồn qua `InventoryService`, hủy tạo movement điều chỉnh đảo chứ không sửa lịch sử.
-- `warehouse_receipt_items`: các lô/số lượng trong một phiếu nhập; mỗi lô chỉ xuất hiện một lần trong cùng phiếu.
-- `inventory_movements`: sổ cái nhập, xuất, điều chỉnh và hoàn theo sản phẩm/lô; số lượng signed, kèm giá nhập và số dư sau movement, người thao tác, lý do và tham chiếu. Ứng dụng chỉ INSERT qua `InventoryService`; không cung cấp thao tác sửa/xóa movement.
-- `stock_reservations`: lượng giữ chỗ theo đơn/lô và thời hạn. Không dùng cron/Redis; mọi lần đọc tồn khả dụng đánh dấu giữ chỗ hết hạn thành `expired` một cách lazy và khả dụng được tính bằng tồn vật lý trừ giữ chỗ còn hạn.
-- `stocktakes` và `stocktake_items`: đợt kiểm kê cùng tồn hệ thống lúc tạo và số đếm; khi xác nhận, `InventoryService` ghi movement cho từng chênh lệch.
-- `document_sequences`: bộ đếm khóa dòng trong InnoDB để cấp mã phiếu nhập, kiểm kê và lô duy nhất an toàn khi có yêu cầu đồng thời.
+## 8. Hệ thống
 
-### Giỏ hàng và đơn hàng
+| Bảng | Số cột | Mô tả |
+|---|---|---|
+| `settings` | 4 | Cấu hình hệ thống dạng khóa – giá trị. |
+| `audit_logs` | 8 | Nhật ký kiểm toán thao tác quan trọng. |
+| `mail_outbox` | 13 | Hàng đợi và nhật ký gửi email. |
+| `document_sequences` | 2 | Bộ đếm sinh mã chứng từ. |
+| `contact_rate_limits` | 3 | Giới hạn tần suất gửi liên hệ. |
+| `mail_rate_limits` | 3 | Giới hạn tần suất gửi email. |
+| `review_rate_limits` | 3 | Giới hạn tần suất đánh giá. |
 
-- `carts`: giỏ theo tài khoản hoặc session khách; `cart_items` lưu sản phẩm/số lượng duy nhất trong mỗi giỏ cùng `price_snapshot` để nhận biết giá đổi. Giá hiển thị và tồn được làm mới từ DB trước khi thanh toán.
-- `orders`: đơn hàng thuộc người dùng, trạng thái thanh toán/đơn (bao gồm `delivery_failed`), snapshot người nhận/địa chỉ/vùng và tổng tiền tại thời điểm đặt. `idempotency_token` duy nhất theo request ngăn gửi lặp khi người dùng bấm nhiều lần hoặc trình duyệt retry.
-- `support_tickets`: phiếu chăm sóc khách hàng thuộc người tạo, có thể liên kết đơn hàng của chính người dùng; loại yêu cầu, trạng thái và thời điểm cập nhật/đóng.
-- `support_messages`: hội thoại theo thời gian của phiếu, phân biệt nội dung khách hàng và quản trị viên; `sender_id` là ID người gửi tương ứng với `sender_type`.
-- `order_items`: snapshot tên, SKU, đơn vị, đơn giá và thành tiền; có thể gắn lô được phân bổ.
-- `order_status_history`: lịch sử trạng thái đơn cùng người thay đổi và ghi chú; có trạng thái `delivery_failed`.
-- `delivery_failures`: ghi nhận tối đa một lượt giao thất bại cho mỗi đơn, lý do/ghi chú và cờ tính vào bom hàng; lưu SĐT chỉ gồm chữ số và SHA-256 địa chỉ đã chuẩn hóa để phần chống bom hàng tái sử dụng.
-- `cod_waivers`: mốc gỡ chặn Luật A theo tài khoản, SĐT hoặc hash địa chỉ, lưu lý do và quản trị viên thực hiện; các lần giao thất bại trước mốc gần nhất không còn được tính cho định danh đó. Luật giới hạn tài khoản mới và số đơn đang mở vẫn áp dụng.
-- `payments`: từng lần thanh toán của đơn, phương thức `cod`/`bank_transfer`/`vnpay` (giữ `online` để tương thích dữ liệu cũ), số tiền, trạng thái `pending`/`paid`/`failed`/`refunded`, cờ `refund_required` và mã tham chiếu hoàn tiền riêng với mã giao dịch gốc, thời điểm trả tiền, dữ liệu phản hồi JSON đã lọc thông tin nhạy cảm và đường dẫn biên lai chuyển khoản. Không lưu số thẻ; callback VNPay kiểm tra chữ ký/số tiền/mã đơn và cập nhật idempotent.
-- Đơn online giữ hàng theo lô trong `stock_reservations` tối đa số phút đặt trong `online_payment_hold_minutes`; đơn thành công trừ tồn qua `InventoryService`. Hết hạn được cập nhật payment, hủy đơn, giải phóng reservation và đảo lượt voucher theo kiểu lazy khi tính tồn, khách mở đơn hoặc admin mở danh sách/chi tiết đơn; không cần cron/Redis.
-- `settings`: bật/tắt COD, VietQR, VNPay và cấu hình tài khoản VietQR; lưu ngưỡng Luật A/B/C của kiểm soát rủi ro COD. Khóa VNPay được cấu hình riêng trong `config.php`, không lưu vào DB.
-- `shipping_fees`: phí và ngưỡng miễn phí theo tỉnh/vùng.
-- `vouchers`: mã giảm giá cố định hoặc phần trăm, điều kiện tối thiểu, hạn mức tổng/per-user và thời gian hiệu lực; `voucher_categories`/`voucher_products` giới hạn phạm vi áp dụng tùy chọn.
-- `user_vouchers`: ví voucher riêng của khách; mỗi khách chỉ có một dòng cho mỗi voucher. `expires_at` lưu hạn riêng sau khi nhận (nếu cấu hình), `used_order_id`/`used_at` ghi nhận lần đổi và được xóa khi đơn được hoàn lượt.
-- `customer_referral_codes`/`customer_referrals`: mã mời duy nhất theo khách và lượt giới thiệu duy nhất theo tài khoản đăng ký; chỉ đánh dấu thưởng sau đơn đã giao đạt mức cấu hình.
-- `customer_mission_rewards`: khóa idempotency theo khách, loại nhiệm vụ và sự kiện; mỗi khoản thưởng gắn với một voucher riêng trong ví.
-- `voucher_usages`: liên kết voucher, người dùng và đơn; `status=reversed` giữ dấu vết khi hủy/hoàn đơn, trong khi `used_count` được giảm trong cùng transaction. Khi đặt đơn, hàng voucher khóa và lượt tổng được tăng có điều kiện nguyên tử để không vượt hạn mức đồng thời.
+```mermaid
+erDiagram
+    settings {
+        varchar setting_key PK
+        text setting_value
+        varchar description
+        timestamp updated_at
+    }
+    audit_logs {
+        bigint id PK
+        bigint user_id FK
+        varchar action
+        varchar entity_type
+        bigint entity_id
+        text details
+        varchar ip_address
+        timestamp created_at
+    }
+    mail_outbox {
+        bigint id PK
+        varchar recipient
+        varchar subject
+        text text_body
+        text html_body
+        varchar driver
+        enum status
+        smallint attempts
+        varchar last_error
+        longtext metadata
+        timestamp created_at
+        datetime last_attempted_at
+        datetime sent_at
+    }
+    document_sequences {
+        varchar sequence_key PK
+        int next_value
+    }
+    contact_rate_limits {
+        char key_hash PK
+        datetime window_started_at
+        int request_count
+    }
+    mail_rate_limits {
+        char key_hash PK
+        datetime window_started_at
+        int request_count
+    }
+    review_rate_limits {
+        bigint user_id PK,FK
+        datetime window_started_at PK
+        tinyint request_count
+    }
+    users {
+        bigint id PK
+    }
+    users ||--o{ audit_logs : "user_id"
+    users ||--o{ review_rate_limits : "user_id"
+```
 
-### Flash Sale, nội dung và vận hành
+## Quan hệ chính (tóm tắt)
 
-- `flash_sales`: chiến dịch cùng thời gian và trạng thái; trạng thái hiển thị (sắp diễn ra/đang diễn ra/đã kết thúc) được tính theo giờ máy chủ trong từng truy vấn.
-- `flash_sale_items`: sản phẩm, giá sale, hạn mức và số đã bán; có `CHECK (sold_quantity <= quota)` (MySQL 5.7 chấp nhận nhưng không thực thi CHECK; MariaDB hỗ trợ kiểm tra).
-- `flash_sale_purchases`: ghi nhận lượng giữ/mua theo người dùng, đơn hàng và mục sale; UNIQUE `(order_id, flash_sale_item_id)` ngăn ghi trùng một mục trong đơn. Giới hạn mỗi người được kiểm tra trên các lượt `reserved` và `confirmed`; lượt `released` không tính.
-- `reviews`: đánh giá 1–5 sao gắn người dùng/sản phẩm và tùy chọn đơn hàng.
-- `wishlists`: sản phẩm yêu thích, khóa chính ghép người dùng/sản phẩm.
-- `banners`: banner và liên kết hiển thị có thứ tự.
-- `pages`: nội dung trang tĩnh theo slug, trạng thái và thời điểm xuất bản.
-- `faq_items`: câu hỏi/câu trả lời văn bản thuần theo nhóm, thứ tự và trạng thái công khai.
-- `contacts`: tin nhắn liên hệ và trạng thái xử lý.
-- `notifications`: thông báo theo người dùng, liên kết và thời điểm đọc.
-- `audit_logs`: nhật ký hành động, đối tượng, người thao tác và IP.
-- `settings`: cặp khóa/giá trị cấu hình cửa hàng, thông tin liên hệ và ID Tawk.to đã kiểm tra định dạng; không lưu HTML/script chat tùy ý.
-
-## Ghi chú triển khai
-
-- Index tập trung vào khóa ngoại, trạng thái/thời gian, slug/SKU/mã đơn và mã lô để hỗ trợ tra cứu thường dùng.
-- Tồn kho chỉ được cập nhật theo lô qua `InventoryService` trong giao dịch InnoDB có khóa dòng; service đồng bộ `products.total_stock` với tổng `product_batches.quantity_remaining`. Tổng signed movement của mỗi lô phải bằng `quantity_remaining`; migration kho chỉ thêm movement cân bằng, không sửa/xóa movement cũ.
-- Khả dụng bán hàng chỉ tính lô `selling`, chưa hết hạn, không lỗi kiểm định; lượng giữ chỗ còn hạn được trừ khỏi số lượng. Sự kiện hết hạn được dọn lazy khi có truy cập, phù hợp shared hosting không có cron.
-- Trên MySQL 5.7, các ràng buộc `CHECK` cho số lượng lô, hạn mức Flash Sale và điểm đánh giá có thể không được thực thi. Tầng ứng dụng phải kiểm tra các điều kiện này trước khi ghi.
-- Với đơn COD, `PricingService` dùng phép tính số nguyên VND cho tạm tính/giảm giá/phí ship/tổng; `OrderService` tạo snapshot đơn, voucher, lịch sử và thông báo trong một transaction. Mọi phân bổ/hoàn hàng gọi `InventoryService`; không cập nhật tồn trực tiếp tại controller.
-- Dữ liệu Step 7A trên CSDL đã có: sao lưu rồi áp dụng một lần `migrations/20261029_orders_checkout.sql`; không chạy lại schema/seed trên dữ liệu cần giữ.
-- Thông tin chứng nhận trong dữ liệu SQL đang được xác minh và không thay thế giấy tờ kiểm định thực tế.
+- `users` 1 – n `addresses`, `carts`, `orders`, `reviews`, `wishlists`, `notifications`, `support_tickets`.
+- `categories`, `regions`, `farms` 1 – n `products`; `products` 1 – n `product_batches` (lô hàng); `product_batches` 1 – n `trace_events`, `trace_scans`.
+- `orders` 1 – n `order_items`, `payments`, `order_status_history`, `order_returns`; `order_items` tham chiếu `products` và lô xuất.
+- Kho: `warehouse_receipts` 1 – n `warehouse_receipt_items` → `product_batches`; mọi biến động ghi vào `inventory_movements`; đơn chờ thanh toán giữ hàng qua `stock_reservations`.
+- `vouchers` n – n `categories`/`products` (qua `voucher_categories`, `voucher_products`); `user_vouchers` là kho voucher của khách; `voucher_usages` ghi lịch sử dùng.
+- `flash_sales` 1 – n `flash_sale_items` (→ `products`) và `flash_sale_purchases`.
